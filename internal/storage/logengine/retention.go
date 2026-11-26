@@ -37,9 +37,19 @@ func (e *LogEngine) RunRetentionWithPolicy(ctx context.Context, interval time.Du
 		return
 	}
 	go func() {
+		// Give the access-policy loader a moment to complete its first fetch,
+		// otherwise the first pass can run with no policy and do nothing until
+		// the next interval.
+		timer := time.NewTimer(15 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		e.runRetentionOnceWithPolicy(ctx, time.Now().UTC(), policy, fallback)
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
-		e.runRetentionOnceWithPolicy(ctx, time.Now().UTC(), policy, fallback)
 		for {
 			select {
 			case <-ctx.Done():
