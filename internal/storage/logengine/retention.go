@@ -159,6 +159,13 @@ func (e *LogEngine) rewriteChunkForRetention(ctx context.Context, signal Signal,
 	observer := beginQueryPathObservation(signal)
 	defer observer.finish()
 
+	// Serialize with normal compaction: the source must not disappear while we
+	// scan it and write replacement chunks.
+	e.compactor.mu.Lock()
+	defer e.compactor.mu.Unlock()
+	e.compactor.compactionLevel = 1
+	e.compactor.compactionGroup = fmt.Sprintf("retention-%d", time.Now().UTC().UnixNano())
+
 	drop := func(partition string, timestamp time.Time) bool {
 		retention, ok := retentionFor(policy, fallback, partition, signal)
 		if !ok || retention <= 0 {
@@ -194,10 +201,6 @@ func (e *LogEngine) rewriteChunkForRetention(ctx context.Context, signal Signal,
 			}
 			return retentionRewrite{RowsDropped: dropped, Deleted: true}, nil
 		}
-		e.compactor.mu.Lock()
-		defer e.compactor.mu.Unlock()
-		e.compactor.compactionLevel = 1
-		e.compactor.compactionGroup = fmt.Sprintf("retention-%d", time.Now().UTC().UnixNano())
 		var err error
 		outputs, err = e.compactor.writeLogCompacted(ctx, survivors, 0, &seq, sources)
 		if err != nil {
@@ -224,10 +227,6 @@ func (e *LogEngine) rewriteChunkForRetention(ctx context.Context, signal Signal,
 			}
 			return retentionRewrite{RowsDropped: dropped, Deleted: true}, nil
 		}
-		e.compactor.mu.Lock()
-		defer e.compactor.mu.Unlock()
-		e.compactor.compactionLevel = 1
-		e.compactor.compactionGroup = fmt.Sprintf("retention-%d", time.Now().UTC().UnixNano())
 		var err error
 		outputs, err = e.compactor.writeMetricCompacted(ctx, survivors, 0, &seq, sources)
 		if err != nil {
@@ -254,10 +253,6 @@ func (e *LogEngine) rewriteChunkForRetention(ctx context.Context, signal Signal,
 			}
 			return retentionRewrite{RowsDropped: dropped, Deleted: true}, nil
 		}
-		e.compactor.mu.Lock()
-		defer e.compactor.mu.Unlock()
-		e.compactor.compactionLevel = 1
-		e.compactor.compactionGroup = fmt.Sprintf("retention-%d", time.Now().UTC().UnixNano())
 		var err error
 		outputs, err = e.compactor.writeSpanCompacted(ctx, survivors, 0, &seq, sources)
 		if err != nil {
