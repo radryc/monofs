@@ -109,3 +109,22 @@ func testClickHouseProvider(t *testing.T) *telemetrycrypto.Provider {
 	}
 	return provider
 }
+
+func TestMatchersMatchEncryptedPayload(t *testing.T) {
+	matchers := []logquery.Matcher{
+		{Name: "body", Op: "=~", Value: "payment invoice.*"},
+	}
+	ok, err := matchersMatch(matchers, "payment invoice 2026")
+	if err != nil || !ok {
+		t.Fatalf("matchersMatch() = %v, %v, want true", ok, err)
+	}
+	ok, err = matchersMatch(matchers, "payment accepted")
+	if err != nil || ok {
+		t.Fatalf("matchersMatch() = %v, %v, want false", ok, err)
+	}
+	matchers = []logquery.Matcher{{Name: "body", Op: "!=", Value: "secret"}}
+	ok, err = matchersMatch(matchers, "public")
+	if err != nil || !ok {
+		t.Fatalf("negative matcher = %v, %v, want true", ok, err)
+	}
+}
