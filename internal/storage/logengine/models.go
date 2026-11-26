@@ -117,6 +117,8 @@ type ChunkManifest struct {
 	CompactionGroup            string   `json:"compaction_group,omitempty"`
 	CompactionSources          []string `json:"compaction_sources,omitempty"`
 	SchemaVersion              int      `json:"schema_version,omitempty"`
+	// SearchIndexVersion is non-zero when <chunk>/search.sse is present.
+	SearchIndexVersion int `json:"search_index_version,omitempty"`
 	// TraceBloom is a serialized bloom filter for trace IDs. Logs also use it
 	// so trace-id lookups can prune chunks without opening Parquet.
 	TraceBloom []byte `json:"trace_bloom,omitempty"`

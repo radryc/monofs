@@ -39,6 +39,7 @@ type QueryEngine struct {
 	maxQueryChunks  int
 	maxQueryRecords int64
 	discoveryCache  *metricDiscoveryCache
+	search          *searchIndex
 }
 
 type candidateChunk struct {
@@ -226,6 +227,20 @@ func NewQueryEngine(store *CachedStore) *QueryEngine {
 	}
 }
 
+// SetSearchIndex attaches the optional encrypted candidate index.
+func (q *QueryEngine) SetSearchIndex(search *searchIndex) {
+	if q != nil {
+		q.search = search
+	}
+}
+
+func (q *QueryEngine) planSearch(ctx context.Context, compiled compiledLogQuery) (*searchPlan, error) {
+	if q == nil || q.search == nil {
+		return nil, nil
+	}
+	return q.search.PlanLineFilters(ctx, compiled.query.LineFilters)
+}
+
 func (q *QueryEngine) chunkLimit() int {
 	if q == nil || q.maxQueryChunks <= 0 {
 		return defaultMaxQueryChunks
@@ -329,6 +344,10 @@ func (q *QueryEngine) StreamLogs(ctx context.Context, queryStr, service string, 
 	if err != nil {
 		return fmt.Errorf("failed to compile log query: %w", err)
 	}
+	searchPlan, err := q.planSearch(ctx, compiled)
+	if err != nil {
+		return fmt.Errorf("build search plan: %w", err)
+	}
 
 	textFilters := compiled.PositiveLineContainsFilters()
 	serviceFilter := compiled.ServiceEquals()
@@ -355,7 +374,7 @@ func (q *QueryEngine) StreamLogs(ctx context.Context, queryStr, service string, 
 				break
 			}
 
-			validRows, err := q.logValidRows(ctx, candidate.chunkID, textFilters)
+			validRows, err := q.logValidRows(ctx, candidate, textFilters, searchPlan)
 			if err != nil {
 				if errors.Is(err, ErrGhostChunk) {
 					continue
@@ -399,7 +418,7 @@ func (q *QueryEngine) StreamLogs(ctx context.Context, queryStr, service string, 
 		return emitQueryResults(results, yield)
 	}
 
-	returned, err := q.emitMergedLogChunks(ctx, candidates, compiled, textFilters, from, to, observer, yield)
+	returned, err := q.emitMergedLogChunks(ctx, candidates, compiled, textFilters, searchPlan, from, to, observer, yield)
 	if err != nil {
 		return err
 	}
@@ -407,7 +426,15 @@ func (q *QueryEngine) StreamLogs(ctx context.Context, queryStr, service string, 
 	return nil
 }
 
-func (q *QueryEngine) logValidRows(ctx context.Context, chunkID string, textFilters []string) (*roaring.Bitmap, error) {
+func (q *QueryEngine) logValidRows(ctx context.Context, candidate candidateChunk, textFilters []string, plan *searchPlan) (*roaring.Bitmap, error) {
+	if plan != nil && q.search != nil {
+		rows, err := q.search.CandidateRows(ctx, candidate, *plan)
+		if err == nil {
+			return rows, nil
+		}
+		// A missing, corrupt, or incompatible segment must fall back to the
+		// existing index/scan path for this chunk.
+	}
 	if len(textFilters) == 0 {
 		return nil, nil
 	}
@@ -420,7 +447,7 @@ func (q *QueryEngine) logValidRows(ctx context.Context, chunkID string, textFilt
 		}
 	}
 
-	indexPath := filepath.Join("chunks", string(SignalLogs), chunkID, "text.index.tar.gz")
+	indexPath := filepath.Join("chunks", string(SignalLogs), candidate.chunkID, "text.index.tar.gz")
 	localIndexPath, err := q.store.GetLocalIndexPath(ctx, indexPath)
 	if err != nil {
 		if errors.Is(err, ErrGhostChunk) {
@@ -489,8 +516,8 @@ func (q *QueryEngine) logValidRows(ctx context.Context, chunkID string, textFilt
 	return validRows, nil
 }
 
-func (q *QueryEngine) collectLogChunkRecords(ctx context.Context, candidate candidateChunk, compiled compiledLogQuery, textFilters []string, from, to time.Time, observer *queryPathObserver) ([]LogRecord, error) {
-	validRows, err := q.logValidRows(ctx, candidate.chunkID, textFilters)
+func (q *QueryEngine) collectLogChunkRecords(ctx context.Context, candidate candidateChunk, compiled compiledLogQuery, textFilters []string, plan *searchPlan, from, to time.Time, observer *queryPathObserver) ([]LogRecord, error) {
+	validRows, err := q.logValidRows(ctx, candidate, textFilters, plan)
 	if err != nil {
 		return nil, err
 	}
@@ -512,7 +539,7 @@ func (q *QueryEngine) collectLogChunkRecords(ctx context.Context, candidate cand
 	return records, nil
 }
 
-func (q *QueryEngine) emitMergedLogChunks(ctx context.Context, candidates []candidateChunk, compiled compiledLogQuery, textFilters []string, from, to time.Time, observer *queryPathObserver, yield func(LogRecord) error) (int, error) {
+func (q *QueryEngine) emitMergedLogChunks(ctx context.Context, candidates []candidateChunk, compiled compiledLogQuery, textFilters []string, plan *searchPlan, from, to time.Time, observer *queryPathObserver, yield func(LogRecord) error) (int, error) {
 	active := make(logChunkCursorHeap, 0)
 	heap.Init(&active)
 	nextCandidate := 0
@@ -524,7 +551,7 @@ func (q *QueryEngine) emitMergedLogChunks(ctx context.Context, candidates []cand
 				break
 			}
 
-			records, err := q.collectLogChunkRecords(ctx, candidates[nextCandidate], compiled, textFilters, from, to, observer)
+			records, err := q.collectLogChunkRecords(ctx, candidates[nextCandidate], compiled, textFilters, plan, from, to, observer)
 			nextCandidate++
 			if err != nil {
 				if errors.Is(err, ErrGhostChunk) {

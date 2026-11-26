@@ -63,6 +63,10 @@ func main() {
 	telemetryEncryptionKeysFile := flag.String("telemetry-encryption-keys-file", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_ENCRYPTION_KEYS_FILE")), "Path to the telemetry encryption key file")
 	telemetryEncryptionKeysJSON := flag.String("telemetry-encryption-keys-json", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_ENCRYPTION_KEYS_JSON")), "Inline telemetry encryption key JSON")
 	telemetryEncryptionTenant := flag.String("telemetry-encryption-tenant", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_ENCRYPTION_TENANT")), "Tenant used for telemetry encryption keys (default default)")
+	telemetrySearch := flag.String("telemetry-search", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_SEARCH")), "Encrypted candidate search: off or sse (default off)")
+	telemetrySearchKey := flag.String("telemetry-search-key", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_SEARCH_KEY")), "Base64 32-byte search key for encrypted candidate search")
+	telemetrySearchTenant := flag.String("telemetry-search-tenant", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_SEARCH_TENANT")), "Tenant used for search index keys (default default)")
+	telemetrySearchNgram := flag.Int("telemetry-search-ngram", 3, "Character ngram size for encrypted regex search (0 disables)")
 	flag.Parse()
 
 	level := slog.LevelInfo
@@ -124,6 +128,17 @@ func main() {
 		"native_max_range", nativeMaxRange.String(),
 		"duckdb_queue_threshold", *duckQueueThreshold)
 
+	searchIndexConfig, err := logengine.ParseSearchIndexConfig(*telemetrySearch, *telemetrySearchKey, *telemetrySearchTenant, *telemetrySearchNgram)
+	if err != nil {
+		logger.Error("invalid telemetry search configuration", "error", err)
+		os.Exit(1)
+	}
+	if searchIndexConfig != nil {
+		logger.Info("telemetry search index enabled",
+			"tenant", searchIndexConfig.Tenant,
+			"ngram_size", searchIndexConfig.NgramSize)
+	}
+
 	engine := logengine.New(logengine.NewMockS3Store(*dir), logengine.Config{
 		LocalCacheDir:      *dir,
 		ChunkDuration:      5 * time.Minute,
@@ -133,6 +148,7 @@ func main() {
 		NativeMaxRange:     *nativeMaxRange,
 		DuckQueueThreshold: *duckQueueThreshold,
 		Encryption:         encryption,
+		SearchIndex:        searchIndexConfig,
 	})
 	defer engine.Close()
 	if err := engine.EnableDuckDB(logengine.DuckDBConfig{
@@ -189,6 +205,10 @@ func main() {
 		"MONOFS_TELEMETRY_ENCRYPTION=" + strings.TrimSpace(*telemetryEncryption),
 		"MONOFS_TELEMETRY_ENCRYPTION_MODE=" + strings.TrimSpace(*telemetryEncryptionMode),
 		"MONOFS_TELEMETRY_ENCRYPTION_TENANT=" + strings.TrimSpace(*telemetryEncryptionTenant),
+		"MONOFS_TELEMETRY_SEARCH=" + strings.TrimSpace(*telemetrySearch),
+		"MONOFS_TELEMETRY_SEARCH_KEY=" + strings.TrimSpace(*telemetrySearchKey),
+		"MONOFS_TELEMETRY_SEARCH_TENANT=" + strings.TrimSpace(*telemetrySearchTenant),
+		"MONOFS_TELEMETRY_SEARCH_NGRAM=" + strconv.Itoa(*telemetrySearchNgram),
 	}
 	if strings.TrimSpace(*telemetryEncryptionKeysFile) != "" {
 		encryptionEnv = append(encryptionEnv, "MONOFS_TELEMETRY_ENCRYPTION_KEYS_FILE="+strings.TrimSpace(*telemetryEncryptionKeysFile))

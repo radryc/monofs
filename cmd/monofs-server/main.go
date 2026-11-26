@@ -179,6 +179,10 @@ func main() {
 	telemetryEncryptionKeysJSON := flag.String("telemetry-encryption-keys-json", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_ENCRYPTION_KEYS_JSON")), "Inline telemetry encryption key JSON")
 	telemetryEncryptionTenant := flag.String("telemetry-encryption-tenant", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_ENCRYPTION_TENANT")), "Tenant used for telemetry encryption keys (default default)")
 	clickhouseEncryption := flag.String("clickhouse-encryption", strings.TrimSpace(os.Getenv("MONOFS_CLICKHOUSE_ENCRYPTION")), "ClickHouse encryption: inherit, off, read, or envelope (default inherit)")
+	telemetrySearch := flag.String("telemetry-search", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_SEARCH")), "Encrypted candidate search: off or sse (default off)")
+	telemetrySearchKey := flag.String("telemetry-search-key", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_SEARCH_KEY")), "Base64 32-byte search key for encrypted candidate search")
+	telemetrySearchTenant := flag.String("telemetry-search-tenant", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_SEARCH_TENANT")), "Tenant used for search index keys (default default)")
+	telemetrySearchNgram := flag.Int("telemetry-search-ngram", 3, "Character ngram size for encrypted regex search (0 disables)")
 
 	// Metrics
 	metricsAddr := flag.String("metrics-addr", ":9100", "Listen address for Prometheus /metrics endpoint (empty disables)")
@@ -580,6 +584,17 @@ func main() {
 			"root_key_id", clickhouseEnc.RootKeyID())
 	}
 
+	searchIndexConfig, err := logengine.ParseSearchIndexConfig(*telemetrySearch, *telemetrySearchKey, *telemetrySearchTenant, *telemetrySearchNgram)
+	if err != nil {
+		logger.Error("invalid telemetry search configuration", "error", err)
+		os.Exit(1)
+	}
+	if searchIndexConfig != nil {
+		logger.Info("telemetry search index enabled",
+			"tenant", searchIndexConfig.Tenant,
+			"ngram_size", searchIndexConfig.NgramSize)
+	}
+
 	var clickhouseStore *clickhouse.TraceStore
 	if traceEngine == server.SpanEngineClickHouse {
 		store, err := clickhouse.New(clickhouse.Config{
@@ -633,6 +648,7 @@ func main() {
 			MaxQueryChunks:  *telemetryMaxQueryChunks,
 			MaxQueryRecords: *telemetryMaxQueryRecords,
 			Encryption:      telemetryEnc,
+			SearchIndex:     searchIndexConfig,
 		})
 		compactCtx, compactCancel := context.WithCancel(context.Background())
 		stopLogEngine = compactCancel

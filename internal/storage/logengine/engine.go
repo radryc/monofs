@@ -103,14 +103,20 @@ type Config struct {
 	// Encryption enables transparent per-partition encryption of chunk objects.
 	// It is optional and nil/disabled by default.
 	Encryption *telemetrycrypto.Provider
+	// SearchIndex enables the encrypted candidate index for log chunks.
+	// It is optional and nil/disabled by default.
+	SearchIndex *SearchIndexConfig
 }
 
 // New creates a new LogEngine instance with the given storage backend and configuration.
 func New(backend ObjectStoreBackend, cfg Config) *LogEngine {
 	backend = NewEncryptedStore(backend, cfg.Encryption)
 	cachedStore := NewCachedStore(backend, cfg.LocalCacheDir)
+	search := newSearchIndex(cachedStore, cfg.SearchIndex)
 	ingester := NewIngester(cachedStore, cfg.ChunkDuration)
+	ingester.SetSearchIndex(search)
 	query := NewQueryEngine(cachedStore)
+	query.SetSearchIndex(search)
 	if cfg.MaxMetricSeries > 0 {
 		query.maxMetricSeries = cfg.MaxMetricSeries
 	}

@@ -26,6 +26,10 @@ func main() {
 	telemetryEncryptionKeysFile := flag.String("telemetry-encryption-keys-file", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_ENCRYPTION_KEYS_FILE")), "Path to the telemetry encryption key file")
 	telemetryEncryptionKeysJSON := flag.String("telemetry-encryption-keys-json", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_ENCRYPTION_KEYS_JSON")), "Inline telemetry encryption key JSON")
 	telemetryEncryptionTenant := flag.String("telemetry-encryption-tenant", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_ENCRYPTION_TENANT")), "Tenant used for telemetry encryption keys (default default)")
+	telemetrySearch := flag.String("telemetry-search", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_SEARCH")), "Encrypted candidate search: off or sse (default off)")
+	telemetrySearchKey := flag.String("telemetry-search-key", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_SEARCH_KEY")), "Base64 32-byte search key for encrypted candidate search")
+	telemetrySearchTenant := flag.String("telemetry-search-tenant", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_SEARCH_TENANT")), "Tenant used for search index keys (default default)")
+	telemetrySearchNgram := flag.Int("telemetry-search-ngram", 3, "Character ngram size for encrypted regex search (0 disables)")
 	flag.Parse()
 
 	if *dir == "" || *fromRaw == "" || *toRaw == "" {
@@ -81,10 +85,17 @@ func main() {
 			encryptionSetting.Write, encryptionSetting.Read, encryption.Mode())
 	}
 
+	searchIndexConfig, err := logengine.ParseSearchIndexConfig(*telemetrySearch, *telemetrySearchKey, *telemetrySearchTenant, *telemetrySearchNgram)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "invalid telemetry search configuration: %v\n", err)
+		os.Exit(2)
+	}
+
 	engine := logengine.New(logengine.NewMockS3Store(*dir), logengine.Config{
 		LocalCacheDir: *dir,
 		ChunkDuration: 5 * time.Minute,
 		Encryption:    encryption,
+		SearchIndex:   searchIndexConfig,
 	})
 	defer engine.Close()
 
