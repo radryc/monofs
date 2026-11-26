@@ -101,7 +101,7 @@ func (e *LogEngine) runRetentionOnceWithPolicy(ctx context.Context, now time.Tim
 
 func (e *LogEngine) applyRetentionPolicy(ctx context.Context, signal Signal, now, listCutoff time.Time, policy RetentionPolicy, fallback time.Duration) (RetentionResult, error) {
 	var result RetentionResult
-	paths, err := e.store.ListChunkPaths(ctx, signal, time.Time{}, listCutoff)
+	paths, err := e.store.ListChunkPaths(ctx, signal, time.Time{}, time.Time{})
 	if err != nil {
 		return result, err
 	}

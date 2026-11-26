@@ -2,6 +2,7 @@ package logengine
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -90,7 +91,8 @@ func TestPolicyRetentionRewritesChunkStraddlingCutoff(t *testing.T) {
 		ChunkDuration: 5 * time.Minute,
 	})
 	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
-	if err := engine.IngestLogs(ctx, "chunk-straddle", []LogRecord{
+	chunkID := fmt.Sprintf("chunk-%d-%d", now.UnixNano(), now.UnixNano()+1)
+	if err := engine.IngestLogs(ctx, chunkID, []LogRecord{
 		{
 			Timestamp:  now.Add(-48 * time.Hour),
 			Service:    "svc",
@@ -122,7 +124,7 @@ func TestPolicyRetentionRewritesChunkStraddlingCutoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(strings.Join(paths, "\n"), "chunk-straddle") {
+	if strings.Contains(strings.Join(paths, "\n"), chunkID) {
 		t.Fatalf("straddling source chunk was not removed: %v", paths)
 	}
 }
