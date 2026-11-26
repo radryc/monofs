@@ -13,6 +13,9 @@ FROM golang:1.26.11-alpine AS builder
 
 WORKDIR /app
 
+# The sse library is a separate local module replaced by ../sse.
+COPY --from=sse . /sse
+
 # Install build dependencies
 RUN apk add --no-cache git ca-certificates
 

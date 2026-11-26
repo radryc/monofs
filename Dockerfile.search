@@ -12,6 +12,9 @@ ARG SQLAGREGATOR_REF=5a682db7ac1c74b275c6823b70d8e106018989f7
 
 WORKDIR /app
 
+# The sse library is a separate local module replaced by ../sse.
+COPY --from=sse . /sse
+
 # Copy go mod files first for better caching, then fetch the replaced modules.
 # Fetch by commit SHA instead of cloning the default branch: the pinned kvs
 # revision is not reachable from a branch after the upstream history reset.
