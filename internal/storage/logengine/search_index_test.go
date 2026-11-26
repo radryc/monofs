@@ -100,6 +100,75 @@ func TestLogEngineSearchIndexMissingFallsBack(t *testing.T) {
 	}
 }
 
+func TestLogEngineSearchBackfill(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	base := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
+
+	// Ingest with search disabled so the chunks have no search.sse.
+	seed := New(NewMockS3Store(filepath.Join(dir, "remote")), Config{
+		LocalCacheDir: filepath.Join(dir, "cache"),
+		ChunkDuration: 5 * time.Minute,
+	})
+	if err := seed.IngestLogs(ctx, "chunk-backfill-a", []LogRecord{
+		{Timestamp: base, Service: "svc", RawMessage: "payment declined for invoice 2026"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := seed.IngestLogs(ctx, "chunk-backfill-b", []LogRecord{
+		{Timestamp: base.Add(time.Second), Service: "svc", RawMessage: "payment accepted"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	engine := newSSETestEngine(t, dir)
+	result, err := engine.BackfillSearchIndex(ctx, SearchBackfillOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Scanned != 2 || result.Indexed != 2 || result.Failed != 0 {
+		t.Fatalf("backfill result = %+v, want scanned=2 indexed=2 failed=0", result)
+	}
+
+	paths, err := engine.store.ListChunkPaths(ctx, SignalLogs, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range paths {
+		manifest, err := engine.store.ReadManifest(ctx, SignalLogs, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if manifest.SearchIndexVersion != searchIndexVersion {
+			t.Fatalf("%s search index version = %d, want %d", path, manifest.SearchIndexVersion, searchIndexVersion)
+		}
+	}
+
+	records, err := engine.QueryLogs(ctx, `{service="svc"} |= "invoice"`, "", time.Time{}, time.Time{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || records[0].RawMessage != "payment declined for invoice 2026" {
+		t.Fatalf("backfilled search returned %+v", records)
+	}
+
+	second, err := engine.BackfillSearchIndex(ctx, SearchBackfillOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Skipped != 2 || second.Indexed != 0 {
+		t.Fatalf("second backfill = %+v, want skipped=2 indexed=0", second)
+	}
+
+	forced, err := engine.BackfillSearchIndex(ctx, SearchBackfillOptions{Force: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if forced.Indexed != 2 {
+		t.Fatalf("forced backfill = %+v, want indexed=2", forced)
+	}
+}
+
 func TestLogEngineSearchIndexDisabled(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()

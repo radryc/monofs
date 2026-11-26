@@ -36,6 +36,9 @@ type searchIndex struct {
 	store  *searchSegmentStore
 }
 
+// searchIndexVersion is written to chunk manifests when search.sse is present.
+const searchIndexVersion = 1
+
 // searchPlan wraps the library plan so the rest of logengine does not depend
 // on the sse package.
 type searchPlan struct {

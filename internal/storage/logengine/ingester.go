@@ -130,7 +130,7 @@ func (i *Ingester) flushLogs(ctx context.Context, chunkID string, logs []LogReco
 		if err := i.search.IndexLogs(ctx, chunkPath, manifest, logs); err != nil {
 			log.Printf("logengine search index failed chunk=%s: %v", chunkID, err)
 		} else {
-			manifest.SearchIndexVersion = 1
+			manifest.SearchIndexVersion = searchIndexVersion
 		}
 	}
 	// The manifest is the commit marker: write it only after data and indexes
