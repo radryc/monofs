@@ -568,7 +568,8 @@ func (c *Compactor) writeLogCompacted(ctx context.Context, records []LogRecord, 
 				end++
 			}
 		} else {
-			for end < len(records) && end-start < maxRecords {
+			partition := recordPartition(records[start].Labels)
+			for end < len(records) && recordPartition(records[end].Labels) == partition && end-start < maxRecords {
 				end++
 			}
 		}
@@ -625,7 +626,8 @@ func (c *Compactor) writeMetricCompacted(ctx context.Context, records []MetricRe
 				end++
 			}
 		} else {
-			for end < len(records) && end-start < maxRecords {
+			partition := recordPartition(records[start].Labels)
+			for end < len(records) && recordPartition(records[end].Labels) == partition && end-start < maxRecords {
 				end++
 			}
 		}
@@ -682,7 +684,8 @@ func (c *Compactor) writeSpanCompacted(ctx context.Context, records []SpanRecord
 				end++
 			}
 		} else {
-			for end < len(records) && end-start < maxRecords {
+			partition := recordPartition(records[start].Attributes)
+			for end < len(records) && recordPartition(records[end].Attributes) == partition && end-start < maxRecords {
 				end++
 			}
 		}
