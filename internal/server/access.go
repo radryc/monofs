@@ -101,6 +101,15 @@ func (a *AccessControl) Run(ctx context.Context) {
 // Enabled reports whether a policy source is configured.
 func (a *AccessControl) Enabled() bool { return a != nil }
 
+// Policy returns the latest successfully loaded policy, or nil when no policy
+// source is configured or the first load has not completed.
+func (a *AccessControl) Policy() *policy.Policy {
+	if a == nil || a.loader == nil {
+		return nil
+	}
+	return a.loader.Get()
+}
+
 // SetAccessControl installs node-side access control (nil disables it).
 func (s *Server) SetAccessControl(ac *AccessControl) { s.access = ac }
 
