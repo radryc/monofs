@@ -127,7 +127,7 @@ func (i *Ingester) flushLogs(ctx context.Context, chunkID string, logs []LogReco
 		return "", err
 	}
 	if i.search != nil {
-		if err := i.search.IndexLogs(ctx, chunkPath, manifest, logs); err != nil {
+		if err := i.search.IndexLogs(ctx, "ingest", chunkPath, manifest, logs); err != nil {
 			log.Printf("logengine search index failed chunk=%s: %v", chunkID, err)
 		} else {
 			manifest.SearchIndexVersion = searchIndexVersion

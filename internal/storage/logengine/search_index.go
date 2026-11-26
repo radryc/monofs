@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/RoaringBitmap/roaring"
 	"github.com/radryc/monofs/internal/storage/logquery"
@@ -70,7 +71,16 @@ func newSearchIndex(store *CachedStore, cfg *SearchIndexConfig) *searchIndex {
 // IndexLogs writes the index segment for one log chunk. The caller must pass
 // the same sorted slice that was written to Parquet; document IDs are row
 // indexes.
-func (s *searchIndex) IndexLogs(ctx context.Context, chunkPath string, manifest ChunkManifest, logs []LogRecord) error {
+func (s *searchIndex) IndexLogs(ctx context.Context, op, chunkPath string, manifest ChunkManifest, logs []LogRecord) (err error) {
+	started := time.Now()
+	defer func() {
+		status := "ok"
+		if err != nil {
+			status = "error"
+		}
+		logengineSearchIndexBuildTotal.WithLabelValues(op, status).Inc()
+		logengineSearchIndexBuildDurationSeconds.WithLabelValues(op).Observe(time.Since(started).Seconds())
+	}()
 	if s == nil || s.engine == nil || len(logs) == 0 {
 		return nil
 	}
@@ -109,10 +119,13 @@ func (s *searchIndex) PlanLineFilters(ctx context.Context, filters []logquery.Li
 		}
 	}
 	if best < 0 {
+		logengineSearchPlanTotal.WithLabelValues("none", "safe").Inc()
 		return nil, nil
 	}
+	kind := "regex"
 	expr := filters[best].Value
 	if filters[best].Op == "|=" {
+		kind = "substring"
 		expr = regexp.QuoteMeta(expr)
 	}
 	plan, err := s.engine.PlanRegex(ctx, sse.Scope{
@@ -120,17 +133,29 @@ func (s *searchIndex) PlanLineFilters(ctx context.Context, filters []logquery.Li
 		Signal: sse.SignalLogs,
 	}, expr)
 	if err != nil {
+		logengineSearchPlanTotal.WithLabelValues(kind, "error").Inc()
 		return nil, err
 	}
 	if !plan.Safe {
+		logengineSearchPlanTotal.WithLabelValues(kind, "unsafe").Inc()
 		return nil, nil
 	}
+	logengineSearchPlanTotal.WithLabelValues(kind, "safe").Inc()
 	return &searchPlan{plan: plan}, nil
 }
 
 // CandidateRows returns the row bitmap for one chunk, or an error when the
 // chunk has no usable index. Callers must fall back to a scan on error.
-func (s *searchIndex) CandidateRows(ctx context.Context, candidate candidateChunk, plan searchPlan) (*roaring.Bitmap, error) {
+func (s *searchIndex) CandidateRows(ctx context.Context, candidate candidateChunk, plan searchPlan) (bitmap *roaring.Bitmap, err error) {
+	started := time.Now()
+	defer func() {
+		result := "hit"
+		if err != nil {
+			result = "fallback"
+			logengineSearchFallbackTotal.WithLabelValues(searchFallbackReason(err)).Inc()
+		}
+		logengineSearchQueryDurationSeconds.WithLabelValues(result).Observe(time.Since(started).Seconds())
+	}()
 	if s == nil || s.engine == nil {
 		return nil, fmt.Errorf("logengine search index is disabled")
 	}
@@ -146,11 +171,27 @@ func (s *searchIndex) CandidateRows(ctx context.Context, candidate candidateChun
 	if err != nil {
 		return nil, err
 	}
-	bitmap := roaring.New()
+	bitmap = roaring.New()
 	for _, row := range found.Rows {
 		bitmap.Add(row)
 	}
+	logengineSearchCandidatesTotal.Add(float64(bitmap.GetCardinality()))
 	return bitmap, nil
+}
+
+func searchFallbackReason(err error) string {
+	switch {
+	case errors.Is(err, sse.ErrSegmentNotFound):
+		return "missing"
+	case errors.Is(err, sse.ErrCorruptSegment):
+		return "corrupt"
+	case errors.Is(err, sse.ErrIncompatibleSegment):
+		return "incompatible"
+	case errors.Is(err, sse.ErrUnsafePlan):
+		return "unsafe"
+	default:
+		return "error"
+	}
 }
 
 // searchSegmentStore adapts the logengine object store to sse.SegmentStore.

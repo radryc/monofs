@@ -75,7 +75,7 @@ func (e *LogEngine) BackfillSearchIndex(ctx context.Context, opts SearchBackfill
 			log.Printf("logengine search backfill: scan %s: %v", chunkPath, err)
 			continue
 		}
-		if err := e.ingester.search.IndexLogs(ctx, chunkPath, manifest, logs); err != nil {
+		if err := e.ingester.search.IndexLogs(ctx, "backfill", chunkPath, manifest, logs); err != nil {
 			result.Failed++
 			log.Printf("logengine search backfill: index %s: %v", chunkPath, err)
 			continue
