@@ -7269,35 +7269,43 @@ func (x *NodeStatInfo) GetLogEngine() *LogEngineStats {
 }
 
 type LogEngineStats struct {
-	state                   protoimpl.MessageState `protogen:"open.v1"`
-	Enabled                 bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	LogChunks               int64                  `protobuf:"varint,2,opt,name=log_chunks,json=logChunks,proto3" json:"log_chunks,omitempty"`
-	MetricChunks            int64                  `protobuf:"varint,3,opt,name=metric_chunks,json=metricChunks,proto3" json:"metric_chunks,omitempty"`
-	TraceChunks             int64                  `protobuf:"varint,4,opt,name=trace_chunks,json=traceChunks,proto3" json:"trace_chunks,omitempty"`
-	DuckdbEnabled           bool                   `protobuf:"varint,5,opt,name=duckdb_enabled,json=duckdbEnabled,proto3" json:"duckdb_enabled,omitempty"`
-	DuckdbMemoryLimit       string                 `protobuf:"bytes,6,opt,name=duckdb_memory_limit,json=duckdbMemoryLimit,proto3" json:"duckdb_memory_limit,omitempty"`
-	DuckdbThreads           int32                  `protobuf:"varint,7,opt,name=duckdb_threads,json=duckdbThreads,proto3" json:"duckdb_threads,omitempty"`
-	DuckdbQueries           uint64                 `protobuf:"varint,8,opt,name=duckdb_queries,json=duckdbQueries,proto3" json:"duckdb_queries,omitempty"`
-	DuckdbErrors            uint64                 `protobuf:"varint,9,opt,name=duckdb_errors,json=duckdbErrors,proto3" json:"duckdb_errors,omitempty"`
-	CompactionRuns          uint64                 `protobuf:"varint,10,opt,name=compaction_runs,json=compactionRuns,proto3" json:"compaction_runs,omitempty"`
-	CompactionInputChunks   uint64                 `protobuf:"varint,11,opt,name=compaction_input_chunks,json=compactionInputChunks,proto3" json:"compaction_input_chunks,omitempty"`
-	CompactionOutputChunks  uint64                 `protobuf:"varint,12,opt,name=compaction_output_chunks,json=compactionOutputChunks,proto3" json:"compaction_output_chunks,omitempty"`
-	CompactionDeletedChunks uint64                 `protobuf:"varint,13,opt,name=compaction_deleted_chunks,json=compactionDeletedChunks,proto3" json:"compaction_deleted_chunks,omitempty"`
-	CompactionRecords       uint64                 `protobuf:"varint,14,opt,name=compaction_records,json=compactionRecords,proto3" json:"compaction_records,omitempty"`
-	LastCompactionUnixNano  int64                  `protobuf:"varint,15,opt,name=last_compaction_unix_nano,json=lastCompactionUnixNano,proto3" json:"last_compaction_unix_nano,omitempty"`
-	CompactionRunning       bool                   `protobuf:"varint,16,opt,name=compaction_running,json=compactionRunning,proto3" json:"compaction_running,omitempty"`
-	CompactionTargetBytes   int64                  `protobuf:"varint,17,opt,name=compaction_target_bytes,json=compactionTargetBytes,proto3" json:"compaction_target_bytes,omitempty"`
-	LogBuckets              int64                  `protobuf:"varint,18,opt,name=log_buckets,json=logBuckets,proto3" json:"log_buckets,omitempty"`
-	MetricBuckets           int64                  `protobuf:"varint,19,opt,name=metric_buckets,json=metricBuckets,proto3" json:"metric_buckets,omitempty"`
-	TraceBuckets            int64                  `protobuf:"varint,20,opt,name=trace_buckets,json=traceBuckets,proto3" json:"trace_buckets,omitempty"`
-	LogCompactedBuckets     int64                  `protobuf:"varint,21,opt,name=log_compacted_buckets,json=logCompactedBuckets,proto3" json:"log_compacted_buckets,omitempty"`
-	MetricCompactedBuckets  int64                  `protobuf:"varint,22,opt,name=metric_compacted_buckets,json=metricCompactedBuckets,proto3" json:"metric_compacted_buckets,omitempty"`
-	TraceCompactedBuckets   int64                  `protobuf:"varint,23,opt,name=trace_compacted_buckets,json=traceCompactedBuckets,proto3" json:"trace_compacted_buckets,omitempty"`
-	DuckdbTempDir           string                 `protobuf:"bytes,24,opt,name=duckdb_temp_dir,json=duckdbTempDir,proto3" json:"duckdb_temp_dir,omitempty"`
-	DuckdbFallbacks         uint64                 `protobuf:"varint,25,opt,name=duckdb_fallbacks,json=duckdbFallbacks,proto3" json:"duckdb_fallbacks,omitempty"`
-	Clickhouse              *ClickHouseStats       `protobuf:"bytes,26,opt,name=clickhouse,proto3" json:"clickhouse,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	state                        protoimpl.MessageState `protogen:"open.v1"`
+	Enabled                      bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	LogChunks                    int64                  `protobuf:"varint,2,opt,name=log_chunks,json=logChunks,proto3" json:"log_chunks,omitempty"`
+	MetricChunks                 int64                  `protobuf:"varint,3,opt,name=metric_chunks,json=metricChunks,proto3" json:"metric_chunks,omitempty"`
+	TraceChunks                  int64                  `protobuf:"varint,4,opt,name=trace_chunks,json=traceChunks,proto3" json:"trace_chunks,omitempty"`
+	DuckdbEnabled                bool                   `protobuf:"varint,5,opt,name=duckdb_enabled,json=duckdbEnabled,proto3" json:"duckdb_enabled,omitempty"`
+	DuckdbMemoryLimit            string                 `protobuf:"bytes,6,opt,name=duckdb_memory_limit,json=duckdbMemoryLimit,proto3" json:"duckdb_memory_limit,omitempty"`
+	DuckdbThreads                int32                  `protobuf:"varint,7,opt,name=duckdb_threads,json=duckdbThreads,proto3" json:"duckdb_threads,omitempty"`
+	DuckdbQueries                uint64                 `protobuf:"varint,8,opt,name=duckdb_queries,json=duckdbQueries,proto3" json:"duckdb_queries,omitempty"`
+	DuckdbErrors                 uint64                 `protobuf:"varint,9,opt,name=duckdb_errors,json=duckdbErrors,proto3" json:"duckdb_errors,omitempty"`
+	CompactionRuns               uint64                 `protobuf:"varint,10,opt,name=compaction_runs,json=compactionRuns,proto3" json:"compaction_runs,omitempty"`
+	CompactionInputChunks        uint64                 `protobuf:"varint,11,opt,name=compaction_input_chunks,json=compactionInputChunks,proto3" json:"compaction_input_chunks,omitempty"`
+	CompactionOutputChunks       uint64                 `protobuf:"varint,12,opt,name=compaction_output_chunks,json=compactionOutputChunks,proto3" json:"compaction_output_chunks,omitempty"`
+	CompactionDeletedChunks      uint64                 `protobuf:"varint,13,opt,name=compaction_deleted_chunks,json=compactionDeletedChunks,proto3" json:"compaction_deleted_chunks,omitempty"`
+	CompactionRecords            uint64                 `protobuf:"varint,14,opt,name=compaction_records,json=compactionRecords,proto3" json:"compaction_records,omitempty"`
+	LastCompactionUnixNano       int64                  `protobuf:"varint,15,opt,name=last_compaction_unix_nano,json=lastCompactionUnixNano,proto3" json:"last_compaction_unix_nano,omitempty"`
+	CompactionRunning            bool                   `protobuf:"varint,16,opt,name=compaction_running,json=compactionRunning,proto3" json:"compaction_running,omitempty"`
+	CompactionTargetBytes        int64                  `protobuf:"varint,17,opt,name=compaction_target_bytes,json=compactionTargetBytes,proto3" json:"compaction_target_bytes,omitempty"`
+	LogBuckets                   int64                  `protobuf:"varint,18,opt,name=log_buckets,json=logBuckets,proto3" json:"log_buckets,omitempty"`
+	MetricBuckets                int64                  `protobuf:"varint,19,opt,name=metric_buckets,json=metricBuckets,proto3" json:"metric_buckets,omitempty"`
+	TraceBuckets                 int64                  `protobuf:"varint,20,opt,name=trace_buckets,json=traceBuckets,proto3" json:"trace_buckets,omitempty"`
+	LogCompactedBuckets          int64                  `protobuf:"varint,21,opt,name=log_compacted_buckets,json=logCompactedBuckets,proto3" json:"log_compacted_buckets,omitempty"`
+	MetricCompactedBuckets       int64                  `protobuf:"varint,22,opt,name=metric_compacted_buckets,json=metricCompactedBuckets,proto3" json:"metric_compacted_buckets,omitempty"`
+	TraceCompactedBuckets        int64                  `protobuf:"varint,23,opt,name=trace_compacted_buckets,json=traceCompactedBuckets,proto3" json:"trace_compacted_buckets,omitempty"`
+	DuckdbTempDir                string                 `protobuf:"bytes,24,opt,name=duckdb_temp_dir,json=duckdbTempDir,proto3" json:"duckdb_temp_dir,omitempty"`
+	DuckdbFallbacks              uint64                 `protobuf:"varint,25,opt,name=duckdb_fallbacks,json=duckdbFallbacks,proto3" json:"duckdb_fallbacks,omitempty"`
+	Clickhouse                   *ClickHouseStats       `protobuf:"bytes,26,opt,name=clickhouse,proto3" json:"clickhouse,omitempty"`
+	RetentionRuns                uint64                 `protobuf:"varint,27,opt,name=retention_runs,json=retentionRuns,proto3" json:"retention_runs,omitempty"`
+	LastRetentionUnixNano        int64                  `protobuf:"varint,28,opt,name=last_retention_unix_nano,json=lastRetentionUnixNano,proto3" json:"last_retention_unix_nano,omitempty"`
+	RetentionDeletedChunks       uint64                 `protobuf:"varint,29,opt,name=retention_deleted_chunks,json=retentionDeletedChunks,proto3" json:"retention_deleted_chunks,omitempty"`
+	RetentionRewrittenChunks     uint64                 `protobuf:"varint,30,opt,name=retention_rewritten_chunks,json=retentionRewrittenChunks,proto3" json:"retention_rewritten_chunks,omitempty"`
+	RetentionDroppedRows         uint64                 `protobuf:"varint,31,opt,name=retention_dropped_rows,json=retentionDroppedRows,proto3" json:"retention_dropped_rows,omitempty"`
+	LastRetentionDeletedChunks   int64                  `protobuf:"varint,32,opt,name=last_retention_deleted_chunks,json=lastRetentionDeletedChunks,proto3" json:"last_retention_deleted_chunks,omitempty"`
+	LastRetentionRewrittenChunks int64                  `protobuf:"varint,33,opt,name=last_retention_rewritten_chunks,json=lastRetentionRewrittenChunks,proto3" json:"last_retention_rewritten_chunks,omitempty"`
+	LastRetentionDroppedRows     int64                  `protobuf:"varint,34,opt,name=last_retention_dropped_rows,json=lastRetentionDroppedRows,proto3" json:"last_retention_dropped_rows,omitempty"`
+	unknownFields                protoimpl.UnknownFields
+	sizeCache                    protoimpl.SizeCache
 }
 
 func (x *LogEngineStats) Reset() {
@@ -7510,6 +7518,62 @@ func (x *LogEngineStats) GetClickhouse() *ClickHouseStats {
 		return x.Clickhouse
 	}
 	return nil
+}
+
+func (x *LogEngineStats) GetRetentionRuns() uint64 {
+	if x != nil {
+		return x.RetentionRuns
+	}
+	return 0
+}
+
+func (x *LogEngineStats) GetLastRetentionUnixNano() int64 {
+	if x != nil {
+		return x.LastRetentionUnixNano
+	}
+	return 0
+}
+
+func (x *LogEngineStats) GetRetentionDeletedChunks() uint64 {
+	if x != nil {
+		return x.RetentionDeletedChunks
+	}
+	return 0
+}
+
+func (x *LogEngineStats) GetRetentionRewrittenChunks() uint64 {
+	if x != nil {
+		return x.RetentionRewrittenChunks
+	}
+	return 0
+}
+
+func (x *LogEngineStats) GetRetentionDroppedRows() uint64 {
+	if x != nil {
+		return x.RetentionDroppedRows
+	}
+	return 0
+}
+
+func (x *LogEngineStats) GetLastRetentionDeletedChunks() int64 {
+	if x != nil {
+		return x.LastRetentionDeletedChunks
+	}
+	return 0
+}
+
+func (x *LogEngineStats) GetLastRetentionRewrittenChunks() int64 {
+	if x != nil {
+		return x.LastRetentionRewrittenChunks
+	}
+	return 0
+}
+
+func (x *LogEngineStats) GetLastRetentionDroppedRows() int64 {
+	if x != nil {
+		return x.LastRetentionDroppedRows
+	}
+	return 0
 }
 
 // ClickHouseStats reports the shared ClickHouse telemetry backend as seen by a
@@ -14540,7 +14604,7 @@ const file_api_proto_monofs_proto_rawDesc = "" +
 	"\x0elast_heartbeat\x18\v \x01(\x03R\rlastHeartbeat\x12'\n" +
 	"\x03kvs\x18\f \x01(\v2\x15.monofs.KVSNodeStatusR\x03kvs\x125\n" +
 	"\n" +
-	"log_engine\x18\r \x01(\v2\x16.monofs.LogEngineStatsR\tlogEngine\"\xa2\t\n" +
+	"log_engine\x18\r \x01(\v2\x16.monofs.LogEngineStatsR\tlogEngine\"\xf9\f\n" +
 	"\x0eLogEngineStats\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x1d\n" +
 	"\n" +
@@ -14572,7 +14636,15 @@ const file_api_proto_monofs_proto_rawDesc = "" +
 	"\x10duckdb_fallbacks\x18\x19 \x01(\x04R\x0fduckdbFallbacks\x127\n" +
 	"\n" +
 	"clickhouse\x18\x1a \x01(\v2\x17.monofs.ClickHouseStatsR\n" +
-	"clickhouse\"\xaa\x05\n" +
+	"clickhouse\x12%\n" +
+	"\x0eretention_runs\x18\x1b \x01(\x04R\rretentionRuns\x127\n" +
+	"\x18last_retention_unix_nano\x18\x1c \x01(\x03R\x15lastRetentionUnixNano\x128\n" +
+	"\x18retention_deleted_chunks\x18\x1d \x01(\x04R\x16retentionDeletedChunks\x12<\n" +
+	"\x1aretention_rewritten_chunks\x18\x1e \x01(\x04R\x18retentionRewrittenChunks\x124\n" +
+	"\x16retention_dropped_rows\x18\x1f \x01(\x04R\x14retentionDroppedRows\x12A\n" +
+	"\x1dlast_retention_deleted_chunks\x18  \x01(\x03R\x1alastRetentionDeletedChunks\x12E\n" +
+	"\x1flast_retention_rewritten_chunks\x18! \x01(\x03R\x1clastRetentionRewrittenChunks\x12=\n" +
+	"\x1blast_retention_dropped_rows\x18\" \x01(\x03R\x18lastRetentionDroppedRows\"\xaa\x05\n" +
 	"\x0fClickHouseStats\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x18\n" +
 	"\ahealthy\x18\x02 \x01(\bR\ahealthy\x12\x18\n" +

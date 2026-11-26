@@ -3,7 +3,9 @@ package logengine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
+	"path/filepath"
 	"time"
 )
 
@@ -16,9 +18,17 @@ type RetentionPolicy interface {
 	MinRetention(signal Signal) (time.Duration, bool)
 }
 
-// RunRetentionWithPolicy deletes chunks older than the per-partition policy on
-// every interval. fallback is used when the policy has no value. It is disabled
-// unless interval is positive and either retention source is configured.
+// RetentionResult summarizes one per-signal retention pass.
+type RetentionResult struct {
+	ChunksDeleted   int
+	ChunksRewritten int
+	RowsDropped     int64
+}
+
+// RunRetentionWithPolicy deletes or rewrites chunks according to the
+// per-partition policy on every interval. fallback is used when the policy has
+// no value. It is disabled unless interval is positive and either retention
+// source is configured.
 func (e *LogEngine) RunRetentionWithPolicy(ctx context.Context, interval time.Duration, policy RetentionPolicy, fallback time.Duration) {
 	if interval <= 0 {
 		return
@@ -48,65 +58,234 @@ func (e *LogEngine) runRetentionOnceWithPolicy(ctx context.Context, now time.Tim
 			continue
 		}
 		cutoff := now.Add(-minRetention)
-		deleted, err := e.deleteExpiredChunks(ctx, signal, now, cutoff, policy, fallback)
+		result, err := e.applyRetentionPolicy(ctx, signal, now, cutoff, policy, fallback)
 		if err != nil {
 			log.Printf("logengine policy retention failed signal=%s cutoff=%s: %v", signal, cutoff.Format(time.RFC3339), err)
 			continue
 		}
-		if deleted > 0 {
-			log.Printf("logengine policy retention deleted signal=%s chunks=%d cutoff=%s", signal, deleted, cutoff.Format(time.RFC3339))
+		if e.compactor != nil {
+			e.compactor.recordRetentionPass(result)
+		}
+		if result.ChunksDeleted > 0 || result.ChunksRewritten > 0 {
+			log.Printf("logengine policy retention signal=%s deleted=%d rewritten=%d rows_dropped=%d cutoff=%s",
+				signal, result.ChunksDeleted, result.ChunksRewritten, result.RowsDropped, cutoff.Format(time.RFC3339))
 		}
 	}
 }
 
-// deleteExpiredChunks removes a chunk only when every partition it contains is
-// past its own retention cutoff. Mixed chunks with at least one retained
-// partition are left for the rewrite phase.
-func (e *LogEngine) deleteExpiredChunks(ctx context.Context, signal Signal, now, listCutoff time.Time, policy RetentionPolicy, fallback time.Duration) (int, error) {
+func (e *LogEngine) applyRetentionPolicy(ctx context.Context, signal Signal, now, listCutoff time.Time, policy RetentionPolicy, fallback time.Duration) (RetentionResult, error) {
+	var result RetentionResult
 	paths, err := e.store.ListChunkPaths(ctx, signal, time.Time{}, listCutoff)
 	if err != nil {
-		return 0, err
+		return result, err
 	}
-	deleted := 0
 	for _, path := range paths {
 		if err := ctx.Err(); err != nil {
-			return deleted, err
+			return result, err
 		}
 		manifest, err := e.store.ReadManifest(ctx, signal, path)
 		if err != nil {
 			if errors.Is(err, ErrGhostChunk) {
 				continue
 			}
-			return deleted, err
+			return result, err
 		}
 		if !manifest.MaxTime.Before(listCutoff) {
 			continue
 		}
-		partitions := manifest.Partitions
-		if len(partitions) == 0 {
-			partitions = []string{""}
-		}
-		allExpired := true
-		for _, partition := range partitions {
-			retention, ok := retentionFor(policy, fallback, partition, signal)
-			if !ok || retention <= 0 {
-				allExpired = false
-				break
+		allExpired, mayHaveExpired := retentionChunkState(manifest, now, policy, fallback, signal)
+		if allExpired {
+			if err := e.store.Delete(ctx, chunkStoragePath(signal, path)); err != nil {
+				return result, err
 			}
-			if !manifest.MaxTime.Before(now.Add(-retention)) {
-				allExpired = false
-				break
-			}
-		}
-		if !allExpired {
+			result.ChunksDeleted++
 			continue
 		}
-		if err := e.store.Delete(ctx, chunkStoragePath(signal, path)); err != nil {
-			return deleted, err
+		if !mayHaveExpired {
+			continue
 		}
-		deleted++
+		rewrite, err := e.rewriteChunkForRetention(ctx, signal, path, manifest, now, policy, fallback)
+		if err != nil {
+			return result, err
+		}
+		result.RowsDropped += rewrite.RowsDropped
+		if rewrite.Deleted {
+			result.ChunksDeleted++
+		}
+		if rewrite.Rewritten {
+			result.ChunksRewritten++
+		}
 	}
-	return deleted, nil
+	return result, nil
+}
+
+// retentionChunkState reports whether every record is expired, and whether any
+// record could be expired. The second value avoids scanning chunks that are
+// entirely inside their retention window.
+func retentionChunkState(manifest ChunkManifest, now time.Time, policy RetentionPolicy, fallback time.Duration, signal Signal) (allExpired, mayHaveExpired bool) {
+	partitions := manifest.Partitions
+	if len(partitions) == 0 {
+		partitions = []string{""}
+	}
+	allExpired = true
+	for _, partition := range partitions {
+		retention, ok := retentionFor(policy, fallback, partition, signal)
+		if !ok || retention <= 0 {
+			allExpired = false
+			continue
+		}
+		cutoff := now.Add(-retention)
+		if !manifest.MaxTime.Before(cutoff) {
+			allExpired = false
+		}
+		if manifest.MinTime.Before(cutoff) {
+			mayHaveExpired = true
+		}
+	}
+	return allExpired, mayHaveExpired
+}
+
+type retentionRewrite struct {
+	RowsDropped int64
+	Rewritten   bool
+	Deleted     bool
+}
+
+// rewriteChunkForRetention drops expired records and writes the survivors as
+// new partition-pure chunks. The source is deleted only after a durable
+// compaction marker records the outputs.
+func (e *LogEngine) rewriteChunkForRetention(ctx context.Context, signal Signal, path string, manifest ChunkManifest, now time.Time, policy RetentionPolicy, fallback time.Duration) (retentionRewrite, error) {
+	dataPath := filepath.Join("chunks", string(signal), path, chunkDataFileName)
+	observer := beginQueryPathObservation(signal)
+	defer observer.finish()
+
+	drop := func(partition string, timestamp time.Time) bool {
+		retention, ok := retentionFor(policy, fallback, partition, signal)
+		if !ok || retention <= 0 {
+			return false
+		}
+		return timestamp.Before(now.Add(-retention))
+	}
+
+	var dropped int64
+	var outputs []string
+	sources := []string{path}
+	seq := 0
+
+	switch signal {
+	case SignalLogs:
+		survivors := make([]LogRecord, 0, manifest.RecordCount)
+		if err := e.query.scanLogParquet(ctx, dataPath, nil, compiledLogQuery{}, time.Time{}, time.Time{}, observer, func(record LogRecord) error {
+			if drop(recordPartition(record.Labels), record.Timestamp) {
+				dropped++
+				return nil
+			}
+			survivors = append(survivors, record)
+			return nil
+		}); err != nil {
+			return retentionRewrite{}, err
+		}
+		if dropped == 0 {
+			return retentionRewrite{}, nil
+		}
+		if len(survivors) == 0 {
+			if err := e.store.Delete(ctx, chunkStoragePath(signal, path)); err != nil {
+				return retentionRewrite{}, err
+			}
+			return retentionRewrite{RowsDropped: dropped, Deleted: true}, nil
+		}
+		e.compactor.mu.Lock()
+		defer e.compactor.mu.Unlock()
+		e.compactor.compactionLevel = 1
+		e.compactor.compactionGroup = fmt.Sprintf("retention-%d", time.Now().UTC().UnixNano())
+		var err error
+		outputs, err = e.compactor.writeLogCompacted(ctx, survivors, 0, &seq, sources)
+		if err != nil {
+			return retentionRewrite{}, err
+		}
+	case SignalMetrics:
+		survivors := make([]MetricRecord, 0, manifest.RecordCount)
+		if err := e.query.scanMetricParquet(ctx, dataPath, MetricQuery{}, nil, time.Time{}, time.Time{}, observer, func(record MetricRecord) error {
+			if drop(recordPartition(record.Labels), record.Timestamp) {
+				dropped++
+				return nil
+			}
+			survivors = append(survivors, record)
+			return nil
+		}); err != nil {
+			return retentionRewrite{}, err
+		}
+		if dropped == 0 {
+			return retentionRewrite{}, nil
+		}
+		if len(survivors) == 0 {
+			if err := e.store.Delete(ctx, chunkStoragePath(signal, path)); err != nil {
+				return retentionRewrite{}, err
+			}
+			return retentionRewrite{RowsDropped: dropped, Deleted: true}, nil
+		}
+		e.compactor.mu.Lock()
+		defer e.compactor.mu.Unlock()
+		e.compactor.compactionLevel = 1
+		e.compactor.compactionGroup = fmt.Sprintf("retention-%d", time.Now().UTC().UnixNano())
+		var err error
+		outputs, err = e.compactor.writeMetricCompacted(ctx, survivors, 0, &seq, sources)
+		if err != nil {
+			return retentionRewrite{}, err
+		}
+	case SignalTraces:
+		survivors := make([]SpanRecord, 0, manifest.RecordCount)
+		if err := e.query.scanTraceParquet(ctx, dataPath, "", "", time.Time{}, time.Time{}, observer, func(record SpanRecord) error {
+			if drop(recordPartition(record.Attributes), record.Timestamp) {
+				dropped++
+				return nil
+			}
+			survivors = append(survivors, record)
+			return nil
+		}); err != nil {
+			return retentionRewrite{}, err
+		}
+		if dropped == 0 {
+			return retentionRewrite{}, nil
+		}
+		if len(survivors) == 0 {
+			if err := e.store.Delete(ctx, chunkStoragePath(signal, path)); err != nil {
+				return retentionRewrite{}, err
+			}
+			return retentionRewrite{RowsDropped: dropped, Deleted: true}, nil
+		}
+		e.compactor.mu.Lock()
+		defer e.compactor.mu.Unlock()
+		e.compactor.compactionLevel = 1
+		e.compactor.compactionGroup = fmt.Sprintf("retention-%d", time.Now().UTC().UnixNano())
+		var err error
+		outputs, err = e.compactor.writeSpanCompacted(ctx, survivors, 0, &seq, sources)
+		if err != nil {
+			return retentionRewrite{}, err
+		}
+	default:
+		return retentionRewrite{}, fmt.Errorf("unknown signal %s", signal)
+	}
+
+	if len(outputs) == 0 {
+		return retentionRewrite{}, fmt.Errorf("retention rewrite produced no outputs for %s", path)
+	}
+	marker := compactionRunMarker{
+		Signal:    signal,
+		Group:     e.compactor.compactionGroup,
+		From:      manifest.MinTime,
+		To:        manifest.MaxTime,
+		Sources:   sources,
+		Outputs:   outputs,
+		CreatedAt: time.Now().UTC(),
+	}
+	if err := e.compactor.writeCompactionMarker(ctx, signal, marker); err != nil {
+		return retentionRewrite{}, err
+	}
+	if err := e.store.Delete(ctx, chunkStoragePath(signal, path)); err != nil {
+		return retentionRewrite{}, err
+	}
+	return retentionRewrite{RowsDropped: dropped, Rewritten: true}, nil
 }
 
 func retentionFor(policy RetentionPolicy, fallback time.Duration, partition string, signal Signal) (time.Duration, bool) {

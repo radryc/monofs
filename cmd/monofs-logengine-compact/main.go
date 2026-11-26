@@ -21,6 +21,7 @@ func main() {
 	fromRaw := flag.String("from", "", "Start time in RFC3339 (required)")
 	toRaw := flag.String("to", "", "End time in RFC3339 (required)")
 	window := flag.Duration("window", 0, "Compaction window; 0 uses 1h for logs, 30m for traces, 15m for metrics")
+	showStats := flag.Bool("stats", false, "Print compactor and retention counters after the run")
 	telemetryEncryption := flag.String("telemetry-encryption", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_ENCRYPTION")), "Telemetry encryption: off, read, or envelope (default off)")
 	telemetryEncryptionMode := flag.String("telemetry-encryption-mode", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_ENCRYPTION_MODE")), "Telemetry encryption read policy: observe or enforce (default observe)")
 	telemetryEncryptionKeysFile := flag.String("telemetry-encryption-keys-file", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_ENCRYPTION_KEYS_FILE")), "Path to the telemetry encryption key file")
@@ -120,6 +121,17 @@ func main() {
 					signal, start.Format(time.RFC3339), end.Format(time.RFC3339),
 					result.InputChunks, result.OutputChunks, result.Records, result.DeletedChunks)
 			}
+		}
+	}
+	if *showStats {
+		stats := engine.CompactionStats()
+		fmt.Printf("stats: compaction_runs=%d input_chunks=%d output_chunks=%d deleted_chunks=%d records=%d retention_runs=%d retention_deleted_chunks=%d retention_rewritten_chunks=%d retention_dropped_rows=%d\n",
+			stats.Runs, stats.InputChunks, stats.OutputChunks, stats.DeletedChunks, stats.Records,
+			stats.RetentionRuns, stats.RetentionDeletedChunks, stats.RetentionRewrittenChunks, stats.RetentionDroppedRows)
+		if !stats.LastRetentionRun.IsZero() {
+			fmt.Printf("stats: last_retention=%s last_retention_deleted=%d last_retention_rewritten=%d last_retention_dropped_rows=%d\n",
+				stats.LastRetentionRun.Format(time.RFC3339),
+				stats.LastRetentionDeleted, stats.LastRetentionRewritten, stats.LastRetentionDroppedRows)
 		}
 	}
 }

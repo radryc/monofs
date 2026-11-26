@@ -70,8 +70,69 @@ func TestPolicyRetentionDeletesOnlyFullyExpiredChunks(t *testing.T) {
 	if !strings.Contains(joined, "chunk-p2-new") {
 		t.Fatalf("retained p2 chunk was deleted: %v", paths)
 	}
-	if !strings.Contains(joined, "chunk-mixed-old") {
-		t.Fatalf("mixed chunk with a retained partition was deleted: %v", paths)
+	if strings.Contains(joined, "chunk-mixed-old") {
+		t.Fatalf("mixed chunk source was not removed after rewrite: %v", paths)
+	}
+	if !strings.Contains(joined, "retention-") && !strings.Contains(joined, "compact-") {
+		t.Fatalf("mixed chunk rewrite output missing: %v", paths)
+	}
+	stats := engine.CompactionStats()
+	if stats.RetentionDeletedChunks != 1 || stats.RetentionRewrittenChunks != 1 || stats.RetentionDroppedRows != 1 {
+		t.Fatalf("retention stats = %+v, want deleted=1 rewritten=1 dropped=1", stats)
+	}
+}
+
+func TestPolicyRetentionRewriteRebuildsSearchIndex(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	engine := newSSETestEngine(t, dir)
+	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
+	if err := engine.IngestLogs(ctx, "chunk-sse-mixed", []LogRecord{
+		{
+			Timestamp:  now.Add(-48 * time.Hour),
+			Service:    "svc",
+			RawMessage: "retention p1 expired",
+			Labels:     map[string]string{"guardian.partition": "p1"},
+		},
+		{
+			Timestamp:  now.Add(-48*time.Hour + time.Second),
+			Service:    "svc",
+			RawMessage: "retention p2 retained",
+			Labels:     map[string]string{"guardian.partition": "p2"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	policy := fakeRetentionPolicy{
+		retention: map[string]time.Duration{
+			"p1": 24 * time.Hour,
+			"p2": 7 * 24 * time.Hour,
+		},
+		shortest: 24 * time.Hour,
+	}
+	engine.runRetentionOnceWithPolicy(ctx, now, policy, 0)
+
+	paths, err := engine.store.ListChunkPaths(ctx, SignalLogs, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) != 1 {
+		t.Fatalf("chunk paths = %v, want one rewritten output", paths)
+	}
+	manifest, err := engine.store.ReadManifest(ctx, SignalLogs, paths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest.SearchIndexVersion != searchIndexVersion {
+		t.Fatalf("rewritten chunk search index version = %d, want %d", manifest.SearchIndexVersion, searchIndexVersion)
+	}
+	records, err := engine.QueryLogs(ctx, `{service="svc"} |= "retention p2"`, "", time.Time{}, time.Time{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || records[0].RawMessage != "retention p2 retained" {
+		t.Fatalf("rewritten search returned %+v", records)
 	}
 }
 
