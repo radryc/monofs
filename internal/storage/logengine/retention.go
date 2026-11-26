@@ -29,6 +29,12 @@ type RetentionResult struct {
 // per-partition policy on every interval. fallback is used when the policy has
 // no value. It is disabled unless interval is positive and either retention
 // source is configured.
+// retentionReadiness is implemented by policy resolvers that can tell the
+// retention loop whether the first policy load has produced usable values.
+type retentionReadiness interface {
+	Ready() bool
+}
+
 func (e *LogEngine) RunRetentionWithPolicy(ctx context.Context, interval time.Duration, policy RetentionPolicy, fallback time.Duration) {
 	if interval <= 0 {
 		return
@@ -38,16 +44,26 @@ func (e *LogEngine) RunRetentionWithPolicy(ctx context.Context, interval time.Du
 	}
 	go func() {
 		// Give the access-policy loader a moment to complete its first fetch,
-		// otherwise the first pass can run with no policy and do nothing until
-		// the next interval.
-		timer := time.NewTimer(15 * time.Second)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-			return
-		case <-timer.C:
+		// then retry a few times if the policy has not produced retention
+		// values yet. Without this, a slow first fetch delays the first pass
+		// until the next hourly tick.
+		for attempt := 0; attempt < 8; attempt++ {
+			timer := time.NewTimer(15 * time.Second)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			e.runRetentionOnceWithPolicy(ctx, time.Now().UTC(), policy, fallback)
+			ready := true
+			if checker, ok := policy.(retentionReadiness); ok {
+				ready = checker.Ready()
+			}
+			if ready || fallback > 0 {
+				break
+			}
 		}
-		e.runRetentionOnceWithPolicy(ctx, time.Now().UTC(), policy, fallback)
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {

@@ -862,6 +862,15 @@ func (r policyRetentionResolver) Retention(partition string, signal logengine.Si
 	return 0, false
 }
 
+func (r policyRetentionResolver) Ready() bool {
+	for _, signal := range []logengine.Signal{logengine.SignalLogs, logengine.SignalMetrics, logengine.SignalTraces} {
+		if _, ok := r.MinRetention(signal); ok {
+			return true
+		}
+	}
+	return false
+}
+
 func (r policyRetentionResolver) MinRetention(signal logengine.Signal) (time.Duration, bool) {
 	compiled := r.current()
 	var shortest time.Duration
