@@ -100,7 +100,7 @@ func (e *LogEngine) applyRetentionPolicy(ctx context.Context, signal Signal, now
 			}
 			return result, err
 		}
-		if !manifest.MaxTime.Before(listCutoff) {
+		if !manifest.MinTime.Before(listCutoff) {
 			continue
 		}
 		allExpired, mayHaveExpired := retentionChunkState(manifest, now, policy, fallback, signal)

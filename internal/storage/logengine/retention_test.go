@@ -82,6 +82,51 @@ func TestPolicyRetentionDeletesOnlyFullyExpiredChunks(t *testing.T) {
 	}
 }
 
+func TestPolicyRetentionRewritesChunkStraddlingCutoff(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	engine := New(NewMockS3Store(filepath.Join(dir, "remote")), Config{
+		LocalCacheDir: filepath.Join(dir, "cache"),
+		ChunkDuration: 5 * time.Minute,
+	})
+	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
+	if err := engine.IngestLogs(ctx, "chunk-straddle", []LogRecord{
+		{
+			Timestamp:  now.Add(-48 * time.Hour),
+			Service:    "svc",
+			RawMessage: "straddle old p1",
+			Labels:     map[string]string{"guardian.partition": "p1"},
+		},
+		{
+			Timestamp:  now.Add(-1 * time.Hour),
+			Service:    "svc",
+			RawMessage: "straddle current p2",
+			Labels:     map[string]string{"guardian.partition": "p2"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	policy := fakeRetentionPolicy{
+		retention: map[string]time.Duration{
+			"p1": 24 * time.Hour,
+			"p2": 7 * 24 * time.Hour,
+		},
+		shortest: 24 * time.Hour,
+	}
+	engine.runRetentionOnceWithPolicy(ctx, now, policy, 0)
+	stats := engine.CompactionStats()
+	if stats.RetentionRewrittenChunks != 1 || stats.RetentionDeletedChunks != 0 || stats.RetentionDroppedRows != 1 {
+		t.Fatalf("retention stats = %+v, want rewritten=1 deleted=0 dropped=1", stats)
+	}
+	paths, err := engine.store.ListChunkPaths(ctx, SignalLogs, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(paths, "\n"), "chunk-straddle") {
+		t.Fatalf("straddling source chunk was not removed: %v", paths)
+	}
+}
+
 func TestPolicyRetentionRewriteRebuildsSearchIndex(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
