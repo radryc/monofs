@@ -153,6 +153,16 @@ type WebAuthenticator struct {
 
 	mu      sync.Mutex
 	pending map[string]pendingLogin // state -> pkce verifier
+
+	// endpointMu guards lazy discovery of the OAuth endpoints. Discovery is
+	// deferred until a login/callback/logout needs an endpoint so a process
+	// that starts before its identity provider can still mount the routes and
+	// honour existing session cookies.
+	endpointMu    sync.Mutex
+	endpoints     OAuthEndpoints
+	scopes        []string
+	discoveryErr  error
+	lastDiscovery time.Time
 }
 
 type pendingLogin struct {
@@ -161,15 +171,31 @@ type pendingLogin struct {
 }
 
 const (
-	stateCookieName     = "monofs_oauth_state"
-	defaultSessionCK    = "monofs_session"
-	pendingLoginMaxAge  = 10 * time.Minute
-	sessionCookieMaxAge = 12 * 3600 // 12 hours in seconds
+	stateCookieName = "monofs_oauth_state"
+	// DefaultSessionCookieName is the browser session cookie set by the OIDC
+	// login flow. It is exported so middlewares can honour an existing session
+	// even when the login routes are not mounted.
+	DefaultSessionCookieName = "monofs_session"
+	defaultSessionCK         = DefaultSessionCookieName
+	pendingLoginMaxAge       = 10 * time.Minute
+	sessionCookieMaxAge      = 12 * 3600 // 12 hours in seconds
 )
 
-// NewWebAuthenticator validates config, discovering endpoints from the issuer
-// when they are not provided.
+// webAuthDiscoveryRetryInterval bounds how often a failed discovery is retried
+// so a login page cannot hammer an identity provider that is still starting.
+// A variable so tests can shorten it.
+var webAuthDiscoveryRetryInterval = 5 * time.Second
+
+// NewWebAuthenticator validates config and installs the browser login flow.
+//
+// OAuth endpoint discovery is deliberately deferred: a process that starts
+// before its identity provider (a common ordering after a cluster restart)
+// must still mount /auth/login and /auth/logout and keep honouring existing
+// session cookies. Routes that need an endpoint resolve it lazily with retry
+// via ensureEndpoints, so login starts working as soon as the IdP is reachable
+// without restarting the process.
 func NewWebAuthenticator(ctx context.Context, cfg WebAuthConfig) (*WebAuthenticator, error) {
+	_ = ctx // retained for API compatibility; discovery is lazy
 	if strings.TrimSpace(cfg.ClientID) == "" {
 		return nil, fmt.Errorf("authz: web auth requires client id")
 	}
@@ -219,27 +245,75 @@ func NewWebAuthenticator(ctx context.Context, cfg WebAuthConfig) (*WebAuthentica
 	if cfg.now == nil {
 		cfg.now = time.Now
 	}
-	supportedScopes := cfg.Endpoints.ScopesSupported
-	if cfg.Endpoints.AuthURL == "" || cfg.Endpoints.TokenURL == "" {
-		eps, err := DiscoverEndpoints(ctx, cfg.Issuer, cfg.HTTPClient)
-		if err != nil {
-			return nil, err
-		}
-		if cfg.Endpoints.AuthURL == "" {
-			cfg.Endpoints.AuthURL = eps.AuthURL
-		}
-		if cfg.Endpoints.TokenURL == "" {
-			cfg.Endpoints.TokenURL = eps.TokenURL
-		}
-		if len(supportedScopes) == 0 {
-			supportedScopes = eps.ScopesSupported
-		}
-		if cfg.EndSessionURL == "" {
-			cfg.EndSessionURL = eps.EndSessionURL
-		}
+	return &WebAuthenticator{
+		cfg:       cfg,
+		pending:   make(map[string]pendingLogin),
+		endpoints: cfg.Endpoints,
+		scopes:    filterSupportedScopes(cfg.Scopes, cfg.Endpoints.ScopesSupported),
+	}, nil
+}
+
+// ensureEndpoints resolves the OAuth endpoints, discovering them from the
+// issuer when they were not configured explicitly. A failed discovery is
+// cached briefly so repeated login attempts do not stampede a starting IdP;
+// the next attempt after webAuthDiscoveryRetryInterval tries again.
+func (w *WebAuthenticator) ensureEndpoints(ctx context.Context) (OAuthEndpoints, []string, error) {
+	w.endpointMu.Lock()
+	defer w.endpointMu.Unlock()
+
+	eps := w.endpoints
+	if eps.AuthURL != "" && eps.TokenURL != "" {
+		return eps, w.scopes, nil
 	}
-	cfg.Scopes = filterSupportedScopes(cfg.Scopes, supportedScopes)
-	return &WebAuthenticator{cfg: cfg, pending: make(map[string]pendingLogin)}, nil
+	if w.discoveryErr != nil && time.Since(w.lastDiscovery) < webAuthDiscoveryRetryInterval {
+		return OAuthEndpoints{}, nil, w.discoveryErr
+	}
+	issuer := strings.TrimSpace(w.cfg.Issuer)
+	if issuer == "" {
+		w.discoveryErr = fmt.Errorf("authz: OIDC endpoints are not configured and no issuer was provided")
+		w.lastDiscovery = w.cfg.now()
+		return OAuthEndpoints{}, nil, w.discoveryErr
+	}
+
+	// Holding the lock across discovery keeps concurrent login attempts from
+	// issuing duplicate discovery calls. Login is rare and ctx bounds the wait.
+	discovered, err := DiscoverEndpoints(ctx, issuer, w.cfg.HTTPClient)
+	w.lastDiscovery = w.cfg.now()
+	if err != nil {
+		w.discoveryErr = err
+		return OAuthEndpoints{}, nil, err
+	}
+	if eps.AuthURL == "" {
+		eps.AuthURL = discovered.AuthURL
+	}
+	if eps.TokenURL == "" {
+		eps.TokenURL = discovered.TokenURL
+	}
+	if eps.DeviceAuthURL == "" {
+		eps.DeviceAuthURL = discovered.DeviceAuthURL
+	}
+	if eps.EndSessionURL == "" {
+		eps.EndSessionURL = discovered.EndSessionURL
+	}
+	if len(w.cfg.Scopes) > 0 {
+		w.scopes = filterSupportedScopes(w.cfg.Scopes, discovered.ScopesSupported)
+	}
+	if eps.AuthURL == "" || eps.TokenURL == "" {
+		w.discoveryErr = fmt.Errorf("authz: discovery document is missing required endpoints")
+		return OAuthEndpoints{}, nil, w.discoveryErr
+	}
+	w.discoveryErr = nil
+	eps.ScopesSupported = discovered.ScopesSupported
+	w.endpoints = eps
+	return eps, w.scopes, nil
+}
+
+// WarmEndpoints resolves the discovery document ahead of the first login. It
+// returns the discovery error so callers can retry (for example on a ticker)
+// while an identity provider is still starting up.
+func (w *WebAuthenticator) WarmEndpoints(ctx context.Context) error {
+	_, _, err := w.ensureEndpoints(ctx)
+	return err
 }
 
 func randToken() (string, error) {
@@ -253,6 +327,13 @@ func randToken() (string, error) {
 // LoginHandler starts the login flow: generates PKCE + state, stores the
 // verifier, and redirects the browser to the IdP.
 func (w *WebAuthenticator) LoginHandler(rw http.ResponseWriter, r *http.Request) {
+	eps, scopes, err := w.ensureEndpoints(r.Context())
+	if err != nil {
+		// The IdP may still be starting (a restart commonly brings this process
+		// up first). Do not cache a broken login page: the next attempt retries.
+		http.Error(rw, "login temporarily unavailable: identity provider discovery failed", http.StatusServiceUnavailable)
+		return
+	}
 	pkce, err := GeneratePKCE()
 	if err != nil {
 		http.Error(rw, "login init failed", http.StatusInternalServerError)
@@ -282,7 +363,7 @@ func (w *WebAuthenticator) LoginHandler(rw http.ResponseWriter, r *http.Request)
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   int(pendingLoginMaxAge / time.Second),
 	})
-	http.Redirect(rw, r, AuthCodeURL(w.cfg.Endpoints.AuthURL, w.cfg.ClientID, w.cfg.RedirectURL, state, w.cfg.Scopes, pkce), http.StatusFound)
+	http.Redirect(rw, r, AuthCodeURL(eps.AuthURL, w.cfg.ClientID, w.cfg.RedirectURL, state, scopes, pkce), http.StatusFound)
 }
 
 // CallbackHandler completes the flow: validates state, exchanges the code,
@@ -313,11 +394,16 @@ func (w *WebAuthenticator) CallbackHandler(rw http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	eps, _, err := w.ensureEndpoints(r.Context())
+	if err != nil {
+		http.Error(rw, "login temporarily unavailable: identity provider discovery failed", http.StatusServiceUnavailable)
+		return
+	}
 	tok, err := ExchangeCode(r.Context(), PKCEExchangeConfig{
 		ClientID:     w.cfg.ClientID,
 		ClientSecret: w.cfg.ClientSecret,
 		RedirectURI:  w.cfg.RedirectURL,
-		TokenURL:     w.cfg.Endpoints.TokenURL,
+		TokenURL:     eps.TokenURL,
 		HTTPClient:   w.cfg.HTTPClient,
 	}, code, pending.verifier)
 	if err != nil {
@@ -358,7 +444,16 @@ func (w *WebAuthenticator) LogoutHandler(rw http.ResponseWriter, r *http.Request
 		w.cfg.Sessions.Delete(c.Value)
 	}
 	http.SetCookie(rw, &http.Cookie{Name: w.cfg.CookieName, Path: "/", MaxAge: -1})
-	if endpoint := strings.TrimSpace(w.cfg.EndSessionURL); endpoint != "" {
+	endpoint := strings.TrimSpace(w.cfg.EndSessionURL)
+	if endpoint == "" {
+		// A deployment may not configure the end-session URL explicitly; use
+		// the one advertised by discovery when the IdP is reachable. Logout
+		// still completes locally when discovery fails.
+		if eps, _, epsErr := w.ensureEndpoints(r.Context()); epsErr == nil {
+			endpoint = strings.TrimSpace(eps.EndSessionURL)
+		}
+	}
+	if endpoint != "" {
 		if target, err := url.Parse(endpoint); err == nil {
 			q := target.Query()
 			if cookieValue != "" {

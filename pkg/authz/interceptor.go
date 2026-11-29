@@ -39,6 +39,12 @@ type Authenticator struct {
 	Verifier     TokenVerifier
 	Logger       *slog.Logger
 	RequireToken bool
+	// SessionCookie, when set, is read as a token fallback when the request has
+	// no Authorization header. Browser login stores the verified id_token in
+	// this cookie; honouring it here keeps an existing session working even when
+	// the full login flow is unavailable (for example while the IdP is starting
+	// or when only token-only auth is mounted).
+	SessionCookie string
 	// Observe is an optional hook invoked with an outcome label
 	// ("authenticated", "anonymous", "rejected") for metrics.
 	Observe func(outcome string)
@@ -129,6 +135,15 @@ func (a *Authenticator) HTTPMiddleware(next http.Handler) http.Handler {
 			if existing, ok := IdentityFromContext(r.Context()); ok && !existing.IsAnonymous() {
 				next.ServeHTTP(w, r)
 				return
+			}
+			// Honour an existing browser session when the login flow is not
+			// mounted (or was unavailable at startup). The cookie value is the
+			// verified id_token, so it is checked by the same verifier as a
+			// bearer token.
+			if a.SessionCookie != "" {
+				if c, err := r.Cookie(a.SessionCookie); err == nil {
+					bearer = strings.TrimSpace(c.Value)
+				}
 			}
 		}
 		ctx, err := a.authenticate(r.Context(), bearer, "http:"+r.URL.Path)
