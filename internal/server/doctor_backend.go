@@ -80,8 +80,18 @@ func (s *Server) logEngineProtoStats(ctx context.Context) *pb.LogEngineStats {
 		out.CompactionRecords = compaction.Records
 		out.CompactionRunning = compaction.Running
 		out.CompactionTargetBytes = compaction.TargetBytes
+		out.RetentionRuns = compaction.RetentionRuns
+		out.RetentionDeletedChunks = compaction.RetentionDeletedChunks
+		out.RetentionRewrittenChunks = compaction.RetentionRewrittenChunks
+		out.RetentionDroppedRows = compaction.RetentionDroppedRows
+		out.LastRetentionDeletedChunks = int64(compaction.LastRetentionDeleted)
+		out.LastRetentionRewrittenChunks = int64(compaction.LastRetentionRewritten)
+		out.LastRetentionDroppedRows = compaction.LastRetentionDroppedRows
 		if !compaction.LastRun.IsZero() {
 			out.LastCompactionUnixNano = compaction.LastRun.UnixNano()
+		}
+		if !compaction.LastRetentionRun.IsZero() {
+			out.LastRetentionUnixNano = compaction.LastRetentionRun.UnixNano()
 		}
 	}
 	if provider, ok := s.logEngine.(interface {

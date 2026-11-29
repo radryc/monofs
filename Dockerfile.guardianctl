@@ -22,6 +22,9 @@ RUN git init /src/kvs && \
     git -C /src/sqlagregator fetch --depth 1 origin "$SQLAGREGATOR_REF" && \
     git -C /src/sqlagregator checkout --detach FETCH_HEAD
 
+# The sse library is a separate local module replaced by ../sse.
+COPY --from=sse . /src/sse
+
 WORKDIR /src/monofs
 COPY go.mod go.sum ./
 

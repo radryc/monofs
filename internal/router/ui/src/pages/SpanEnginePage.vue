@@ -436,6 +436,27 @@ function nodeCompactedBuckets(node: LogEngineNode): number {
           tooltip="Number of successful and failed compaction runs reported by the local compactor."
         />
         <StatCard
+          :icon="Trash2"
+          label="Retention deleted"
+          :value="formatNumber(logEngine?.retention_deleted_chunks ?? 0)"
+          :sub="`${formatNumber(logEngine?.retention_runs ?? 0)} retention runs`"
+          tooltip="Chunks removed because every record was past its per-partition retention cutoff."
+        />
+        <StatCard
+          :icon="Archive"
+          label="Retention rewritten"
+          :value="formatNumber(logEngine?.retention_rewritten_chunks ?? 0)"
+          :sub="`${formatNumber(logEngine?.retention_dropped_rows ?? 0)} rows dropped total`"
+          tooltip="Partially expired chunks rewritten with only their retained records."
+        />
+        <StatCard
+          :icon="ChartColumn"
+          label="Retention rows dropped"
+          :value="formatNumber(logEngine?.retention_dropped_rows ?? 0)"
+          :sub="`last run: ${formatNumber(nodes[0]?.last_retention_dropped_rows ?? 0)} rows`"
+          tooltip="Records dropped during retention rewrites across all nodes."
+        />
+        <StatCard
           :icon="Database"
           label="DuckDB nodes"
           :value="`${duckdbNodes.length}/${nodes.length}`"
@@ -501,8 +522,8 @@ function nodeCompactedBuckets(node: LogEngineNode): number {
       <DataCard class="mb-6">
         <template #header>
           <div>
-            <h2 class="text-sm font-semibold text-slate-200">Compaction by node</h2>
-            <p class="mt-0.5 text-xs text-slate-400">Per-node chunk and bucket counts plus the local compactor counters.</p>
+            <h2 class="text-sm font-semibold text-slate-200">Compaction and retention by node</h2>
+            <p class="mt-0.5 text-xs text-slate-400">Per-node chunk and bucket counts plus the local compactor and retention counters.</p>
           </div>
         </template>
         <div class="overflow-x-auto">
@@ -520,6 +541,11 @@ function nodeCompactedBuckets(node: LogEngineNode): number {
                 <th class="px-4 py-3 text-right font-medium">Outputs</th>
                 <th class="px-4 py-3 text-right font-medium">Deleted</th>
                 <th class="px-4 py-3 text-right font-medium">Records</th>
+                <th class="px-4 py-3 text-right font-medium">Ret runs</th>
+                <th class="px-4 py-3 text-right font-medium">Ret deleted</th>
+                <th class="px-4 py-3 text-right font-medium">Ret rewritten</th>
+                <th class="px-4 py-3 text-right font-medium">Rows dropped</th>
+                <th class="px-4 py-3 text-right font-medium">Last retention</th>
                 <th class="px-4 py-3 text-right font-medium">Last run</th>
               </tr>
             </thead>
@@ -545,6 +571,11 @@ function nodeCompactedBuckets(node: LogEngineNode): number {
                 <td class="px-4 py-3 text-right text-slate-300">{{ formatNumber(node.compaction_output_chunks ?? 0) }}</td>
                 <td class="px-4 py-3 text-right text-slate-300">{{ formatNumber(node.compaction_deleted_chunks ?? 0) }}</td>
                 <td class="px-4 py-3 text-right text-slate-300">{{ formatNumber(node.compaction_records ?? 0) }}</td>
+                <td class="px-4 py-3 text-right text-slate-300">{{ formatNumber(node.retention_runs ?? 0) }}</td>
+                <td class="px-4 py-3 text-right text-slate-300">{{ formatNumber(node.retention_deleted_chunks ?? 0) }}</td>
+                <td class="px-4 py-3 text-right text-slate-300">{{ formatNumber(node.retention_rewritten_chunks ?? 0) }}</td>
+                <td class="px-4 py-3 text-right text-slate-300">{{ formatNumber(node.retention_dropped_rows ?? 0) }}</td>
+                <td class="px-4 py-3 text-right text-xs text-slate-400">{{ formatNano(node.last_retention_unix_nano) }}</td>
                 <td class="px-4 py-3 text-right text-xs text-slate-400">{{ formatNano(node.last_compaction_unix_nano) }}</td>
               </tr>
             </tbody>

@@ -569,6 +569,9 @@ func main() {
 	// MONOFS_GRPC_REQUIRE_TOKEN=false to fall back to observe mode).
 	grpcRequireToken := !*devDisableAuth && envBool("MONOFS_GRPC_REQUIRE_TOKEN", true)
 	httpAuthenticator := authz.NewAuthenticator(verifier, logger, requireToken)
+	// Honour an existing browser session even when the login flow is not
+	// mounted (or was unavailable when the process started).
+	httpAuthenticator.SessionCookie = authz.DefaultSessionCookieName
 	grpcAuthenticator := authz.NewAuthenticator(verifier, logger, grpcRequireToken)
 
 	// Emit Prometheus metrics for authentication outcomes on both protocols.

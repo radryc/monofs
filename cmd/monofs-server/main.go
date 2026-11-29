@@ -32,6 +32,7 @@ import (
 	"github.com/radryc/monofs/internal/transport"
 	"github.com/radryc/monofs/pkg/audit"
 	"github.com/radryc/monofs/pkg/authz"
+	"github.com/radryc/monofs/pkg/authz/policy"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/keepalive"
@@ -156,6 +157,7 @@ func main() {
 	logengineCompactStartupDelay := flag.Duration("logengine-compact-startup-delay", logengine.DefaultCompactionStartupDelay, "Delay before the first background telemetry compaction after startup (0 disables the delay)")
 	logengineRetention := flag.Duration("logengine-retention", 0, "Delete telemetry chunks older than this (0 disables)")
 	logengineRetentionInterval := flag.Duration("logengine-retention-interval", time.Hour, "How often to run logengine retention")
+	logengineRetentionPolicy := flag.Bool("logengine-retention-policy", false, "Use per-partition retention from the access policy (the global --logengine-retention value is the fallback)")
 	logQuerySidecar := flag.String("logquery-sidecar", "", "Node-local DuckDB query sidecar address (host:port; empty uses the native scanner)")
 	logQuerySidecarFallback := flag.Bool("logquery-sidecar-fallback", true, "Fall back to the native scanner when the DuckDB sidecar is unavailable")
 
@@ -179,6 +181,10 @@ func main() {
 	telemetryEncryptionKeysJSON := flag.String("telemetry-encryption-keys-json", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_ENCRYPTION_KEYS_JSON")), "Inline telemetry encryption key JSON")
 	telemetryEncryptionTenant := flag.String("telemetry-encryption-tenant", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_ENCRYPTION_TENANT")), "Tenant used for telemetry encryption keys (default default)")
 	clickhouseEncryption := flag.String("clickhouse-encryption", strings.TrimSpace(os.Getenv("MONOFS_CLICKHOUSE_ENCRYPTION")), "ClickHouse encryption: inherit, off, read, or envelope (default inherit)")
+	telemetrySearch := flag.String("telemetry-search", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_SEARCH")), "Encrypted candidate search: off or sse (default off)")
+	telemetrySearchKey := flag.String("telemetry-search-key", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_SEARCH_KEY")), "Base64 32-byte search key for encrypted candidate search")
+	telemetrySearchTenant := flag.String("telemetry-search-tenant", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_SEARCH_TENANT")), "Tenant used for search index keys (default default)")
+	telemetrySearchNgram := flag.Int("telemetry-search-ngram", 3, "Character ngram size for encrypted regex search (0 disables)")
 
 	// Metrics
 	metricsAddr := flag.String("metrics-addr", ":9100", "Listen address for Prometheus /metrics endpoint (empty disables)")
@@ -580,6 +586,17 @@ func main() {
 			"root_key_id", clickhouseEnc.RootKeyID())
 	}
 
+	searchIndexConfig, err := logengine.ParseSearchIndexConfig(*telemetrySearch, *telemetrySearchKey, *telemetrySearchTenant, *telemetrySearchNgram)
+	if err != nil {
+		logger.Error("invalid telemetry search configuration", "error", err)
+		os.Exit(1)
+	}
+	if searchIndexConfig != nil {
+		logger.Info("telemetry search index enabled",
+			"tenant", searchIndexConfig.Tenant,
+			"ngram_size", searchIndexConfig.NgramSize)
+	}
+
 	var clickhouseStore *clickhouse.TraceStore
 	if traceEngine == server.SpanEngineClickHouse {
 		store, err := clickhouse.New(clickhouse.Config{
@@ -633,6 +650,7 @@ func main() {
 			MaxQueryChunks:  *telemetryMaxQueryChunks,
 			MaxQueryRecords: *telemetryMaxQueryRecords,
 			Encryption:      telemetryEnc,
+			SearchIndex:     searchIndexConfig,
 		})
 		compactCtx, compactCancel := context.WithCancel(context.Background())
 		stopLogEngine = compactCancel
@@ -643,7 +661,13 @@ func main() {
 				"min_age", logengineCompactAge.String(),
 				"startup_delay", logengineCompactStartupDelay.String())
 		}
-		if *logengineRetention > 0 {
+		if *logengineRetentionPolicy {
+			resolver := policyRetentionResolver{access: accessControl, fallback: *logengineRetention}
+			le.RunRetentionWithPolicy(compactCtx, *logengineRetentionInterval, resolver, *logengineRetention)
+			logger.Info("doctor logengine policy retention enabled",
+				"fallback_max_age", logengineRetention.String(),
+				"interval", logengineRetentionInterval.String())
+		} else if *logengineRetention > 0 {
 			le.RunRetention(compactCtx, *logengineRetentionInterval, *logengineRetention)
 			logger.Info("doctor logengine retention enabled",
 				"max_age", logengineRetention.String(),
@@ -806,4 +830,88 @@ func parseKVSPeers(values []string) ([]raftstore.Peer, error) {
 		peers = append(peers, peer)
 	}
 	return peers, nil
+}
+
+// policyRetentionResolver bridges the compiled access-policy quota bundle to
+// the logengine retention pass. It reads the latest policy on every call so a
+// policy refresh does not require a server restart.
+type policyRetentionResolver struct {
+	access   *server.AccessControl
+	fallback time.Duration
+}
+
+func (r policyRetentionResolver) current() *policy.Policy {
+	if r.access == nil {
+		return nil
+	}
+	return r.access.Policy()
+}
+
+func (r policyRetentionResolver) Retention(partition string, signal logengine.Signal) (time.Duration, bool) {
+	if compiled := r.current(); compiled != nil {
+		quota := compiled.QuotaForPartition(partition)
+		if raw := retentionValue(quota, signal); strings.TrimSpace(raw) != "" {
+			if parsed, err := policy.ParseQuotaDuration(raw); err == nil {
+				return parsed, true
+			}
+		}
+	}
+	if r.fallback > 0 {
+		return r.fallback, true
+	}
+	return 0, false
+}
+
+func (r policyRetentionResolver) Ready() bool {
+	for _, signal := range []logengine.Signal{logengine.SignalLogs, logengine.SignalMetrics, logengine.SignalTraces} {
+		if _, ok := r.MinRetention(signal); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func (r policyRetentionResolver) MinRetention(signal logengine.Signal) (time.Duration, bool) {
+	compiled := r.current()
+	var shortest time.Duration
+	if compiled != nil {
+		for _, partition := range compiled.KnownPartitions() {
+			if value, ok := r.Retention(partition, signal); ok && value > 0 {
+				if shortest == 0 || value < shortest {
+					shortest = value
+				}
+			}
+		}
+		if shortest == 0 {
+			quota := compiled.QuotaForPartition("")
+			if raw := retentionValue(quota, signal); strings.TrimSpace(raw) != "" {
+				if parsed, err := policy.ParseQuotaDuration(raw); err == nil {
+					shortest = parsed
+				}
+			}
+		}
+	}
+	if shortest > 0 {
+		return shortest, true
+	}
+	if r.fallback > 0 {
+		return r.fallback, true
+	}
+	return 0, false
+}
+
+func retentionValue(quota policy.Quota, signal logengine.Signal) string {
+	if quota.Storage == nil {
+		return ""
+	}
+	switch signal {
+	case logengine.SignalLogs:
+		return quota.Storage.RetentionLogs
+	case logengine.SignalMetrics:
+		return quota.Storage.RetentionMetrics
+	case logengine.SignalTraces:
+		return quota.Storage.RetentionTraces
+	default:
+		return ""
+	}
 }

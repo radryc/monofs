@@ -477,6 +477,10 @@ export interface LogEngineData {
   compaction_output_chunks?: number
   compaction_deleted_chunks?: number
   compaction_records?: number
+  retention_runs?: number
+  retention_deleted_chunks?: number
+  retention_rewritten_chunks?: number
+  retention_dropped_rows?: number
   nodes: LogEngineNode[]
 }
 
@@ -533,6 +537,14 @@ export interface LogEngineNode {
   compaction_running?: boolean
   compaction_target_bytes?: number
   last_compaction_unix_nano?: number
+  retention_runs?: number
+  retention_deleted_chunks?: number
+  retention_rewritten_chunks?: number
+  retention_dropped_rows?: number
+  last_retention_unix_nano?: number
+  last_retention_deleted_chunks?: number
+  last_retention_rewritten_chunks?: number
+  last_retention_dropped_rows?: number
 }
 
 // DependenciesData matches router.DependenciesData from Go

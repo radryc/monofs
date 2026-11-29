@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -23,6 +24,7 @@ type Ingester struct {
 	store        ObjectStoreBackend
 	chunkDur     time.Duration
 	rowGroupRows int
+	search       *searchIndex
 }
 
 // NewIngester creates a new Ingester.
@@ -31,6 +33,13 @@ func NewIngester(store ObjectStoreBackend, chunkDur time.Duration) *Ingester {
 		store:        store,
 		chunkDur:     chunkDur,
 		rowGroupRows: defaultParquetRowGroupRows,
+	}
+}
+
+// SetSearchIndex attaches the optional encrypted candidate index.
+func (i *Ingester) SetSearchIndex(search *searchIndex) {
+	if i != nil {
+		i.search = search
 	}
 }
 
@@ -116,6 +125,17 @@ func (i *Ingester) flushLogs(ctx context.Context, chunkID string, logs []LogReco
 	manifest.RowGroups = rowGroups
 	if err := i.writeBlugeIndex(ctx, filepath.Join(chunkPrefix, "text.index.tar.gz"), logs); err != nil {
 		return "", err
+	}
+	if i.search != nil {
+		op := "ingest"
+		if opts.CompactionLevel > 0 {
+			op = "compaction"
+		}
+		if err := i.search.IndexLogs(ctx, op, chunkPath, manifest, logs); err != nil {
+			log.Printf("logengine search index failed chunk=%s: %v", chunkID, err)
+		} else {
+			manifest.SearchIndexVersion = searchIndexVersion
+		}
 	}
 	// The manifest is the commit marker: write it only after data and indexes
 	// are durable so readers never observe a half-written chunk.

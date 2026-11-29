@@ -1942,6 +1942,14 @@ func (r *Router) handleLogEngineAPI(w http.ResponseWriter, _ *http.Request) {
 		CompactionRunning      bool   `json:"compaction_running"`
 		CompactionTarget       int64  `json:"compaction_target_bytes"`
 		LastCompaction         int64  `json:"last_compaction_unix_nano"`
+		RetentionRuns          uint64 `json:"retention_runs"`
+		RetentionDeleted       uint64 `json:"retention_deleted_chunks"`
+		RetentionRewritten     uint64 `json:"retention_rewritten_chunks"`
+		RetentionDroppedRows   uint64 `json:"retention_dropped_rows"`
+		LastRetention          int64  `json:"last_retention_unix_nano"`
+		LastRetentionDeleted   int64  `json:"last_retention_deleted_chunks"`
+		LastRetentionRewritten int64  `json:"last_retention_rewritten_chunks"`
+		LastRetentionDropped   int64  `json:"last_retention_dropped_rows"`
 	}
 
 	var (
@@ -1965,6 +1973,10 @@ func (r *Router) handleLogEngineAPI(w http.ResponseWriter, _ *http.Request) {
 		totalCompactionOut     uint64
 		totalCompactionDeleted uint64
 		totalCompactionRecords uint64
+		totalRetentionRuns     uint64
+		totalRetentionDeleted  uint64
+		totalRetentionRewrote  uint64
+		totalRetentionDropped  uint64
 		duckDBNodes            int
 		anyEnabled             bool
 	)
@@ -2000,6 +2012,14 @@ func (r *Router) handleLogEngineAPI(w http.ResponseWriter, _ *http.Request) {
 			ns.CompactionRunning = le.CompactionRunning
 			ns.CompactionTarget = le.CompactionTargetBytes
 			ns.LastCompaction = le.LastCompactionUnixNano
+			ns.RetentionRuns = le.RetentionRuns
+			ns.RetentionDeleted = le.RetentionDeletedChunks
+			ns.RetentionRewritten = le.RetentionRewrittenChunks
+			ns.RetentionDroppedRows = le.RetentionDroppedRows
+			ns.LastRetention = le.LastRetentionUnixNano
+			ns.LastRetentionDeleted = le.LastRetentionDeletedChunks
+			ns.LastRetentionRewritten = le.LastRetentionRewrittenChunks
+			ns.LastRetentionDropped = le.LastRetentionDroppedRows
 			if le.Enabled {
 				anyEnabled = true
 				totalLogs += le.LogChunks
@@ -2023,6 +2043,10 @@ func (r *Router) handleLogEngineAPI(w http.ResponseWriter, _ *http.Request) {
 			totalCompactionOut += le.CompactionOutputChunks
 			totalCompactionDeleted += le.CompactionDeletedChunks
 			totalCompactionRecords += le.CompactionRecords
+			totalRetentionRuns += le.RetentionRuns
+			totalRetentionDeleted += le.RetentionDeletedChunks
+			totalRetentionRewrote += le.RetentionRewrittenChunks
+			totalRetentionDropped += le.RetentionDroppedRows
 			if ch := le.Clickhouse; ch != nil && ch.Enabled {
 				// Every node writes to the same ClickHouse tables, so the
 				// router reports one snapshot instead of summing node stats.
@@ -2105,30 +2129,34 @@ func (r *Router) handleLogEngineAPI(w http.ResponseWriter, _ *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"span_engine":               spanEngine,
-		"clickhouse":                clickHouse,
-		"enabled":                   anyEnabled,
-		"log_chunks":                totalLogs,
-		"metric_chunks":             totalMetrics,
-		"trace_chunks":              totalTraces,
-		"log_buckets":               totalLogBuckets,
-		"metric_buckets":            totalMetricBuckets,
-		"trace_buckets":             totalTraceBuckets,
-		"log_compacted_buckets":     totalLogCompacted,
-		"metric_compacted_buckets":  totalMetricCompacted,
-		"trace_compacted_buckets":   totalTraceCompacted,
-		"stored_buckets":            totalLogBuckets + totalMetricBuckets + totalTraceBuckets,
-		"compacted_buckets":         totalLogCompacted + totalMetricCompacted + totalTraceCompacted,
-		"duckdb_nodes":              duckDBNodes,
-		"duckdb_queries":            totalDuckDBQuery,
-		"duckdb_errors":             totalDuckDBErrors,
-		"duckdb_fallbacks":          totalDuckDBFallbacks,
-		"compaction_runs":           totalCompactionRuns,
-		"compaction_input_chunks":   totalCompactionIn,
-		"compaction_output_chunks":  totalCompactionOut,
-		"compaction_deleted_chunks": totalCompactionDeleted,
-		"compaction_records":        totalCompactionRecords,
-		"nodes":                     nodes,
+		"span_engine":                spanEngine,
+		"clickhouse":                 clickHouse,
+		"enabled":                    anyEnabled,
+		"log_chunks":                 totalLogs,
+		"metric_chunks":              totalMetrics,
+		"trace_chunks":               totalTraces,
+		"log_buckets":                totalLogBuckets,
+		"metric_buckets":             totalMetricBuckets,
+		"trace_buckets":              totalTraceBuckets,
+		"log_compacted_buckets":      totalLogCompacted,
+		"metric_compacted_buckets":   totalMetricCompacted,
+		"trace_compacted_buckets":    totalTraceCompacted,
+		"stored_buckets":             totalLogBuckets + totalMetricBuckets + totalTraceBuckets,
+		"compacted_buckets":          totalLogCompacted + totalMetricCompacted + totalTraceCompacted,
+		"duckdb_nodes":               duckDBNodes,
+		"duckdb_queries":             totalDuckDBQuery,
+		"duckdb_errors":              totalDuckDBErrors,
+		"duckdb_fallbacks":           totalDuckDBFallbacks,
+		"compaction_runs":            totalCompactionRuns,
+		"compaction_input_chunks":    totalCompactionIn,
+		"compaction_output_chunks":   totalCompactionOut,
+		"compaction_deleted_chunks":  totalCompactionDeleted,
+		"compaction_records":         totalCompactionRecords,
+		"retention_runs":             totalRetentionRuns,
+		"retention_deleted_chunks":   totalRetentionDeleted,
+		"retention_rewritten_chunks": totalRetentionRewrote,
+		"retention_dropped_rows":     totalRetentionDropped,
+		"nodes":                      nodes,
 	})
 }
 func (r *Router) handleDependenciesAPI(w http.ResponseWriter, req *http.Request) {

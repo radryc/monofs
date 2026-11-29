@@ -511,13 +511,21 @@ func (s *TraceStore) DiscoverTraceTagValues(ctx context.Context, from, to time.T
 		return nil, err
 	}
 	if tag == "name" && s.encryption() != nil {
-		for i, value := range values {
-			decrypted, decErr := s.decryptField(value, "spans.name")
+		seen := make(map[string]struct{}, len(values))
+		decrypted := values[:0]
+		for _, value := range values {
+			plain, decErr := s.decryptField(value, "spans.name")
 			if decErr != nil {
 				return nil, decErr
 			}
-			values[i] = decrypted
+			if _, ok := seen[plain]; ok {
+				continue
+			}
+			seen[plain] = struct{}{}
+			decrypted = append(decrypted, plain)
 		}
+		values = decrypted
+		sort.Strings(values)
 	}
 	return values, nil
 }

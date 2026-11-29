@@ -95,6 +95,15 @@ type Compactor struct {
 	deletedChunks uint64
 	records       uint64
 
+	retentionRuns            uint64
+	lastRetentionRun         time.Time
+	retentionDeletedChunks   uint64
+	retentionRewrittenChunks uint64
+	retentionDroppedRows     uint64
+	lastRetentionDeleted     int
+	lastRetentionRewritten   int
+	lastRetentionDroppedRows int64
+
 	// stats is a lock-free snapshot of the counters above, refreshed whenever
 	// they change. Stats must never take mu: CompactRange holds mu for the whole
 	// run, and GetNodeInfo (router health probes) reads CompactionStats. Taking
@@ -114,6 +123,15 @@ type CompactionStats struct {
 	DeletedChunks uint64
 	Records       uint64
 	TargetBytes   int64
+
+	RetentionRuns            uint64
+	LastRetentionRun         time.Time
+	RetentionDeletedChunks   uint64
+	RetentionRewrittenChunks uint64
+	RetentionDroppedRows     uint64
+	LastRetentionDeleted     int
+	LastRetentionRewritten   int
+	LastRetentionDroppedRows int64
 }
 
 func newCompactor(store *CachedStore, ingester *Ingester, query *QueryEngine) *Compactor {
@@ -135,6 +153,15 @@ func (c *Compactor) publishStatsLocked() {
 		DeletedChunks: c.deletedChunks,
 		Records:       c.records,
 		TargetBytes:   defaultCompactionMaxBytes,
+
+		RetentionRuns:            c.retentionRuns,
+		LastRetentionRun:         c.lastRetentionRun,
+		RetentionDeletedChunks:   c.retentionDeletedChunks,
+		RetentionRewrittenChunks: c.retentionRewrittenChunks,
+		RetentionDroppedRows:     c.retentionDroppedRows,
+		LastRetentionDeleted:     c.lastRetentionDeleted,
+		LastRetentionRewritten:   c.lastRetentionRewritten,
+		LastRetentionDroppedRows: c.lastRetentionDroppedRows,
 	})
 }
 
@@ -568,7 +595,8 @@ func (c *Compactor) writeLogCompacted(ctx context.Context, records []LogRecord, 
 				end++
 			}
 		} else {
-			for end < len(records) && end-start < maxRecords {
+			partition := recordPartition(records[start].Labels)
+			for end < len(records) && recordPartition(records[end].Labels) == partition && end-start < maxRecords {
 				end++
 			}
 		}
@@ -625,7 +653,8 @@ func (c *Compactor) writeMetricCompacted(ctx context.Context, records []MetricRe
 				end++
 			}
 		} else {
-			for end < len(records) && end-start < maxRecords {
+			partition := recordPartition(records[start].Labels)
+			for end < len(records) && recordPartition(records[end].Labels) == partition && end-start < maxRecords {
 				end++
 			}
 		}
@@ -682,7 +711,8 @@ func (c *Compactor) writeSpanCompacted(ctx context.Context, records []SpanRecord
 				end++
 			}
 		} else {
-			for end < len(records) && end-start < maxRecords {
+			partition := recordPartition(records[start].Attributes)
+			for end < len(records) && recordPartition(records[end].Attributes) == partition && end-start < maxRecords {
 				end++
 			}
 		}
@@ -895,6 +925,25 @@ func (c *Compactor) Stats() CompactionStats {
 		return CompactionStats{TargetBytes: defaultCompactionMaxBytes}
 	}
 	return *snapshot
+}
+
+// recordRetentionPass publishes the counters for one per-partition retention
+// pass. It is called by the retention loop, not by CompactRange.
+func (c *Compactor) recordRetentionPass(result RetentionResult) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.retentionRuns++
+	c.lastRetentionRun = time.Now().UTC()
+	c.retentionDeletedChunks += uint64(result.ChunksDeleted)
+	c.retentionRewrittenChunks += uint64(result.ChunksRewritten)
+	c.retentionDroppedRows += uint64(result.RowsDropped)
+	c.lastRetentionDeleted = result.ChunksDeleted
+	c.lastRetentionRewritten = result.ChunksRewritten
+	c.lastRetentionDroppedRows = result.RowsDropped
+	c.publishStatsLocked()
 }
 
 // CompactionStats returns the local compactor status.

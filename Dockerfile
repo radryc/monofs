@@ -13,6 +13,9 @@ FROM golang:1.26.11-alpine AS builder
 
 WORKDIR /app
 
+# The sse library is a separate local module replaced by ../sse.
+COPY --from=sse . /sse
+
 # Install build dependencies
 RUN apk add --no-cache git ca-certificates
 
@@ -113,6 +116,12 @@ RUN CGO_ENABLED=0 GOOS=linux otelc go build \
     -ldflags "-s -w -X main.Version=${VERSION} -X main.Commit=${COMMIT} -X main.BuildTime=${BUILD_TIME}" \
     -o /bin/monofs-router ./cmd/monofs-router
 
+FROM builder AS sse-backfill-builder
+
+RUN CGO_ENABLED=0 GOOS=linux go build \
+    -ldflags "-s -w" \
+    -o /bin/monofs-sse-backfill ./cmd/monofs-sse-backfill
+
 FROM builder AS client-builder
 
 ARG VERSION=dev
@@ -211,6 +220,7 @@ FROM alpine:3.19 AS server
 RUN apk add --no-cache ca-certificates
 
 COPY --from=server-builder /bin/monofs-server /usr/local/bin/monofs-server
+COPY --from=sse-backfill-builder /bin/monofs-sse-backfill /usr/local/bin/monofs-sse-backfill
 
 EXPOSE 9000
 

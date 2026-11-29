@@ -2,6 +2,9 @@ FROM golang:1.26.11-alpine AS builder
 
 WORKDIR /app
 
+# The sse library is a separate local module replaced by ../sse.
+COPY --from=sse . /sse
+
 RUN apk add --no-cache git ca-certificates
 
 ARG KVS_REPO_URL=https://github.com/radryc/kvs.git

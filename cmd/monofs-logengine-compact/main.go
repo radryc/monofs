@@ -21,11 +21,16 @@ func main() {
 	fromRaw := flag.String("from", "", "Start time in RFC3339 (required)")
 	toRaw := flag.String("to", "", "End time in RFC3339 (required)")
 	window := flag.Duration("window", 0, "Compaction window; 0 uses 1h for logs, 30m for traces, 15m for metrics")
+	showStats := flag.Bool("stats", false, "Print compactor and retention counters after the run")
 	telemetryEncryption := flag.String("telemetry-encryption", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_ENCRYPTION")), "Telemetry encryption: off, read, or envelope (default off)")
 	telemetryEncryptionMode := flag.String("telemetry-encryption-mode", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_ENCRYPTION_MODE")), "Telemetry encryption read policy: observe or enforce (default observe)")
 	telemetryEncryptionKeysFile := flag.String("telemetry-encryption-keys-file", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_ENCRYPTION_KEYS_FILE")), "Path to the telemetry encryption key file")
 	telemetryEncryptionKeysJSON := flag.String("telemetry-encryption-keys-json", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_ENCRYPTION_KEYS_JSON")), "Inline telemetry encryption key JSON")
 	telemetryEncryptionTenant := flag.String("telemetry-encryption-tenant", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_ENCRYPTION_TENANT")), "Tenant used for telemetry encryption keys (default default)")
+	telemetrySearch := flag.String("telemetry-search", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_SEARCH")), "Encrypted candidate search: off or sse (default off)")
+	telemetrySearchKey := flag.String("telemetry-search-key", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_SEARCH_KEY")), "Base64 32-byte search key for encrypted candidate search")
+	telemetrySearchTenant := flag.String("telemetry-search-tenant", strings.TrimSpace(os.Getenv("MONOFS_TELEMETRY_SEARCH_TENANT")), "Tenant used for search index keys (default default)")
+	telemetrySearchNgram := flag.Int("telemetry-search-ngram", 3, "Character ngram size for encrypted regex search (0 disables)")
 	flag.Parse()
 
 	if *dir == "" || *fromRaw == "" || *toRaw == "" {
@@ -81,10 +86,17 @@ func main() {
 			encryptionSetting.Write, encryptionSetting.Read, encryption.Mode())
 	}
 
+	searchIndexConfig, err := logengine.ParseSearchIndexConfig(*telemetrySearch, *telemetrySearchKey, *telemetrySearchTenant, *telemetrySearchNgram)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "invalid telemetry search configuration: %v\n", err)
+		os.Exit(2)
+	}
+
 	engine := logengine.New(logengine.NewMockS3Store(*dir), logengine.Config{
 		LocalCacheDir: *dir,
 		ChunkDuration: 5 * time.Minute,
 		Encryption:    encryption,
+		SearchIndex:   searchIndexConfig,
 	})
 	defer engine.Close()
 
@@ -109,6 +121,17 @@ func main() {
 					signal, start.Format(time.RFC3339), end.Format(time.RFC3339),
 					result.InputChunks, result.OutputChunks, result.Records, result.DeletedChunks)
 			}
+		}
+	}
+	if *showStats {
+		stats := engine.CompactionStats()
+		fmt.Printf("stats: compaction_runs=%d input_chunks=%d output_chunks=%d deleted_chunks=%d records=%d retention_runs=%d retention_deleted_chunks=%d retention_rewritten_chunks=%d retention_dropped_rows=%d\n",
+			stats.Runs, stats.InputChunks, stats.OutputChunks, stats.DeletedChunks, stats.Records,
+			stats.RetentionRuns, stats.RetentionDeletedChunks, stats.RetentionRewrittenChunks, stats.RetentionDroppedRows)
+		if !stats.LastRetentionRun.IsZero() {
+			fmt.Printf("stats: last_retention=%s last_retention_deleted=%d last_retention_rewritten=%d last_retention_dropped_rows=%d\n",
+				stats.LastRetentionRun.Format(time.RFC3339),
+				stats.LastRetentionDeleted, stats.LastRetentionRewritten, stats.LastRetentionDroppedRows)
 		}
 	}
 }

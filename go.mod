@@ -24,6 +24,7 @@ require (
 	github.com/radryc/cfg v0.0.0
 	github.com/radryc/kvs v0.0.0
 	github.com/radryc/packager v0.0.0-20260731073206-39f33592a2fd
+	github.com/radryc/sse v0.0.0
 	github.com/sourcegraph/zoekt v0.0.0-20260114143800-c747a3bccc2a
 	go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.65.0
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.67.0
@@ -58,6 +59,8 @@ require (
 replace github.com/radryc/kvs => ../kvs
 
 replace github.com/radryc/cfg => ../cfg
+
+replace github.com/radryc/sse => ../sse
 
 require (
 	cel.dev/expr v0.25.2 // indirect

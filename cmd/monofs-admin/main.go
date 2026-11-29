@@ -2016,6 +2016,7 @@ func showNodeOverview(ctx context.Context, nodeClient pb.MonoFSClient, routerAdd
 			"node_address": nodeAddr,
 			"total_files":  nodeInfo.TotalFiles,
 			"repositories": repos,
+			"log_engine":   nodeInfo.LogEngine,
 		})
 	}
 
@@ -2029,6 +2030,16 @@ func showNodeOverview(ctx context.Context, nodeClient pb.MonoFSClient, routerAdd
 	fmt.Printf("  [*] Node Address: %s\n", nodeAddr)
 	fmt.Printf("  [*] Total Files:  %d (on this node only)\n", nodeInfo.TotalFiles)
 	fmt.Printf("  [*] Repositories: %d\n", len(repos))
+	if le := nodeInfo.LogEngine; le != nil && le.Enabled {
+		fmt.Printf("  [*] Telemetry:    logs=%d metrics=%d traces=%d chunks\n", le.LogChunks, le.MetricChunks, le.TraceChunks)
+		fmt.Printf("  [*] Compaction:   runs=%d inputs=%d outputs=%d deleted=%d records=%d\n",
+			le.CompactionRuns, le.CompactionInputChunks, le.CompactionOutputChunks, le.CompactionDeletedChunks, le.CompactionRecords)
+		fmt.Printf("  [*] Retention:    runs=%d deleted=%d rewritten=%d rows_dropped=%d\n",
+			le.RetentionRuns, le.RetentionDeletedChunks, le.RetentionRewrittenChunks, le.RetentionDroppedRows)
+		if le.LastRetentionUnixNano != 0 {
+			fmt.Printf("  [*] Last retention: %s\n", time.Unix(0, le.LastRetentionUnixNano).UTC().Format(time.RFC3339))
+		}
+	}
 	fmt.Printf("\n")
 	fmt.Printf("  [i] NOTE: Files are sharded across nodes. Use --node-id=all to see all files.\n")
 	fmt.Printf("\n")

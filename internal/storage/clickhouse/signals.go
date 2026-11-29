@@ -111,7 +111,14 @@ func (s *TraceStore) StreamLogs(ctx context.Context, queryStr, service string, f
 	if service != "" {
 		filter.addLogMatcher("service", "=", service)
 	}
+	postMatchers := make([]logquery.Matcher, 0)
 	for _, matcher := range parsed.Matchers {
+		if s.encryption() != nil && (matcher.Name == "body" || matcher.Name == "raw_message") {
+			// raw_message is ciphertext in ClickHouse; evaluate this matcher
+			// after decryption instead of pushing it into SQL.
+			postMatchers = append(postMatchers, matcher)
+			continue
+		}
 		filter.addLogMatcher(matcher.Name, matcher.Op, matcher.Value)
 	}
 	// Line filters cannot be pushed into ClickHouse when raw_message is
@@ -194,6 +201,15 @@ func (s *TraceStore) StreamLogs(ctx context.Context, queryStr, service string, f
 				continue
 			}
 		}
+		if len(postMatchers) > 0 {
+			matched, matchErr := matchersMatch(postMatchers, message)
+			if matchErr != nil {
+				return matchErr
+			}
+			if !matched {
+				continue
+			}
+		}
 		if err := yield(record); err != nil {
 			return err
 		}
@@ -227,6 +243,42 @@ func lineFiltersMatch(filters []logquery.LineFilter, message string) (bool, erro
 			if re.MatchString(message) {
 				return false, nil
 			}
+		}
+	}
+	return true, nil
+}
+
+// matchersMatch evaluates selector matchers that could not be pushed into SQL
+// because the column is encrypted.
+func matchersMatch(matchers []logquery.Matcher, message string) (bool, error) {
+	for _, matcher := range matchers {
+		switch matcher.Op {
+		case "=":
+			if message != matcher.Value {
+				return false, nil
+			}
+		case "!=":
+			if message == matcher.Value {
+				return false, nil
+			}
+		case "=~":
+			re, err := regexp.Compile("^(?:" + matcher.Value + ")$")
+			if err != nil {
+				return false, fmt.Errorf("invalid matcher regexp %q: %w", matcher.Value, err)
+			}
+			if !re.MatchString(message) {
+				return false, nil
+			}
+		case "!~":
+			re, err := regexp.Compile("^(?:" + matcher.Value + ")$")
+			if err != nil {
+				return false, fmt.Errorf("invalid matcher regexp %q: %w", matcher.Value, err)
+			}
+			if re.MatchString(message) {
+				return false, nil
+			}
+		default:
+			return false, nil
 		}
 	}
 	return true, nil

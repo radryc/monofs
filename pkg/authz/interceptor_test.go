@@ -172,3 +172,28 @@ func TestObserveHook(t *testing.T) {
 		t.Fatalf("unexpected outcome counts: %v", counts)
 	}
 }
+
+func TestHTTPMiddlewareHonoursSessionCookie(t *testing.T) {
+	a := NewAuthenticator(tokenVerifierFunc(func(_ context.Context, raw string) (Identity, error) {
+		if raw == "cookie-token" {
+			return Identity{Subject: "alice", Email: "alice@example.com"}, nil
+		}
+		return Identity{}, errors.New("bad token")
+	}), nil, true)
+	a.SessionCookie = DefaultSessionCookieName
+
+	var seen Identity
+	next := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		seen, _ = IdentityFromContext(r.Context())
+	})
+	req := httptest.NewRequest(http.MethodGet, "/api/partitions", nil)
+	req.AddCookie(&http.Cookie{Name: DefaultSessionCookieName, Value: "cookie-token"})
+	rec := httptest.NewRecorder()
+	a.HTTPMiddleware(next).ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 with a valid session cookie, got %d", rec.Code)
+	}
+	if seen.Email != "alice@example.com" {
+		t.Fatalf("session cookie not resolved, got %+v", seen)
+	}
+}

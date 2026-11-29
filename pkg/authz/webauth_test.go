@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // stubIDP simulates an OIDC provider's token endpoint for the code exchange.
@@ -310,5 +311,95 @@ func TestWebAuthFallsBackToMemoryStoreWhenSessionDirInvalid(t *testing.T) {
 
 	if _, ok := wa.cfg.Sessions.(*SessionStore); !ok {
 		t.Fatalf("expected in-memory SessionStore fallback, got %T", wa.cfg.Sessions)
+	}
+}
+
+// TestWebAuthLazyDiscoveryAndCookieIdentity covers the restart ordering found
+// in production: the UI process starts while the identity provider is still
+// down. Login routes must exist (not 404), existing session cookies must keep
+// working, and login must start working once the IdP recovers without a
+// restart of the UI process.
+func TestWebAuthLazyDiscoveryAndCookieIdentity(t *testing.T) {
+	prevRetry := webAuthDiscoveryRetryInterval
+	webAuthDiscoveryRetryInterval = 0
+	defer func() { webAuthDiscoveryRetryInterval = prevRetry }()
+
+	verifier := tokenVerifierFunc(func(_ context.Context, raw string) (Identity, error) {
+		if raw == "id-token-alice" {
+			return Identity{Subject: "alice", Email: "alice@example.com"}, nil
+		}
+		return Identity{}, context.Canceled
+	})
+
+	mux := http.NewServeMux()
+	idp := httptest.NewUnstartedServer(mux)
+	// URL is only populated by Start; the listener address is known now so the
+	// issuer can be used before the IdP is reachable.
+	issuer := "http://" + idp.Listener.Addr().String()
+	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"issuer":                 issuer,
+			"authorization_endpoint": issuer + "/authorize",
+			"token_endpoint":         issuer + "/token",
+			"end_session_endpoint":   issuer + "/end-session",
+			"scopes_supported":       []string{"openid", "email", "profile"},
+		})
+	})
+
+	// Construction succeeds even though nothing is listening on issuer yet.
+	wa, err := NewWebAuthenticator(context.Background(), WebAuthConfig{
+		Issuer:       issuer,
+		ClientID:     "monofs",
+		ClientSecret: "secret",
+		RedirectURL:  "http://app/auth/callback",
+		Verifier:     verifier,
+		Sessions:     NewSessionStore(0),
+		// Keep the "IdP is down" phase fast: the unstarted listener accepts
+		// connections but never answers, so bound the client timeout.
+		HTTPClient: &http.Client{Timeout: 300 * time.Millisecond},
+	})
+	if err != nil {
+		t.Fatalf("NewWebAuthenticator without a reachable IdP: %v", err)
+	}
+
+	// The route is mounted; a transient IdP outage is a retryable 503.
+	rec := httptest.NewRecorder()
+	wa.LoginHandler(rec, httptest.NewRequest(http.MethodGet, "/auth/login", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 while the IdP is down, got %d", rec.Code)
+	}
+
+	// An existing session cookie is still honoured: no IdP round-trip needed.
+	var seen Identity
+	next := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		seen, _ = IdentityFromContext(r.Context())
+	})
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(&http.Cookie{Name: DefaultSessionCookieName, Value: "id-token-alice"})
+	wa.Middleware(next).ServeHTTP(httptest.NewRecorder(), req)
+	if seen.Email != "alice@example.com" {
+		t.Fatalf("session cookie not resolved while the IdP is down: %+v", seen)
+	}
+
+	// Once the IdP is up the same process logs in and out again.
+	idp.Start()
+	defer idp.Close()
+
+	rec = httptest.NewRecorder()
+	wa.LoginHandler(rec, httptest.NewRequest(http.MethodGet, "/auth/login", nil))
+	if rec.Code != http.StatusFound {
+		t.Fatalf("expected 302 after IdP recovery, got %d", rec.Code)
+	}
+	if loc := rec.Header().Get("Location"); !strings.HasPrefix(loc, issuer+"/authorize") {
+		t.Fatalf("unexpected login redirect %q", loc)
+	}
+
+	logoutRec := httptest.NewRecorder()
+	wa.LogoutHandler(logoutRec, httptest.NewRequest(http.MethodGet, "/auth/logout", nil))
+	if logoutRec.Code != http.StatusFound {
+		t.Fatalf("expected logout redirect, got %d", logoutRec.Code)
+	}
+	if loc := logoutRec.Header().Get("Location"); !strings.HasPrefix(loc, issuer+"/end-session") {
+		t.Fatalf("logout should use the discovered end-session endpoint, got %q", loc)
 	}
 }
