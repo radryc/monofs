@@ -6,7 +6,6 @@
 package metastore
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -122,9 +121,8 @@ func (s *Store) View(fn func(Tx) error) error {
 
 // Update runs fn against a buffered batch and commits it atomically if fn
 // returns nil. Updates are serialized to preserve the previous store's
-// single-writer semantics. Reads inside fn see the committed state plus this
-// batch's pending writes; iteration sees committed state only (matching the
-// previous store, whose scans did not observe uncommitted writes).
+// single-writer semantics. Reads and iteration inside fn see the committed
+// state plus this batch's pending writes and deletes.
 func (s *Store) Update(fn func(Tx) error) error {
 	s.updateMu.Lock()
 	defer s.updateMu.Unlock()
@@ -261,9 +259,9 @@ func (t *tx) ScanPrefix(bucket string, prefix []byte, fn func(key, value []byte)
 	return t.ScanRange(bucket, prefix, prefixUpperBound(prefix), fn)
 }
 
-// ScanRange iterates [lower, upper) user-key bounds, merging the committed
-// snapshot with this transaction's pending batch writes (batch wins; an empty
-// batch value is a deletion).
+// ScanRange iterates [lower, upper) user-key bounds. In an update transaction
+// the indexed batch already merges committed state with this transaction's
+// pending writes and deletes, so a single iterator is authoritative.
 func (t *tx) ScanRange(bucket string, lower, upper []byte, fn func(key, value []byte) error) error {
 	fullLower, fullUpper := t.scanBounds(bucket, lower, upper)
 	iterOpts := &pebble.IterOptions{LowerBound: fullLower, UpperBound: fullUpper}
@@ -273,66 +271,22 @@ func (t *tx) ScanRange(bucket string, lower, upper []byte, fn func(key, value []
 		return fn(key[prefixLen:], value)
 	}
 
-	snapIter, err := t.snap.NewIter(iterOpts)
+	reader := pebble.Reader(t.snap)
+	if t.batch != nil {
+		reader = t.batch
+	}
+	iter, err := reader.NewIter(iterOpts)
 	if err != nil {
 		return err
 	}
-	defer snapIter.Close()
+	defer iter.Close()
 
-	if t.batch == nil {
-		for ok := snapIter.First(); ok; ok = snapIter.Next() {
-			if err := emit(snapIter.Key(), snapIter.Value()); err != nil {
-				if errors.Is(err, ErrStopIteration) {
-					return nil
-				}
-				return err
+	for ok := iter.First(); ok; ok = iter.Next() {
+		if err := emit(iter.Key(), iter.Value()); err != nil {
+			if errors.Is(err, ErrStopIteration) {
+				return nil
 			}
-		}
-		return nil
-	}
-
-	// Merge the committed snapshot with the batch so scans observe this
-	// transaction's pending writes and deletes. Batch entries win; a batch
-	// entry with an empty value is a deletion.
-	batchIter, err := t.batch.NewIter(iterOpts)
-	if err != nil {
-		return err
-	}
-	defer batchIter.Close()
-
-	sv := snapIter.First()
-	bv := batchIter.First()
-	for sv || bv {
-		cmp := 1
-		switch {
-		case !sv:
-			cmp = 1
-		case !bv:
-			cmp = -1
-		default:
-			cmp = bytes.Compare(snapIter.Key(), batchIter.Key())
-		}
-		if cmp < 0 {
-			if err := emit(snapIter.Key(), snapIter.Value()); err != nil {
-				if errors.Is(err, ErrStopIteration) {
-					return nil
-				}
-				return err
-			}
-			sv = snapIter.Next()
-			continue
-		}
-		if len(batchIter.Value()) > 0 {
-			if err := emit(batchIter.Key(), batchIter.Value()); err != nil {
-				if errors.Is(err, ErrStopIteration) {
-					return nil
-				}
-				return err
-			}
-		}
-		bv = batchIter.Next()
-		if cmp == 0 {
-			sv = snapIter.Next()
+			return err
 		}
 	}
 	return nil
