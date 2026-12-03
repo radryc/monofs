@@ -465,6 +465,12 @@ func (e *LogEngine) DiscoverTraceServices(ctx context.Context, from, to time.Tim
 	return e.query.DiscoverTraceServices(ctx, from, to)
 }
 
+// DiscoverServices returns the manifest-backed service catalog for the given
+// signals. It never scans sample or log records.
+func (e *LogEngine) DiscoverServices(ctx context.Context, tenant string, from, to time.Time, signals []Signal) ([]DiscoveredService, bool, error) {
+	return e.query.DiscoverServices(ctx, tenant, from, to, signals)
+}
+
 // DiscoverTraceTags returns discoverable trace tag names from chunk manifests.
 func (e *LogEngine) DiscoverTraceTags(ctx context.Context, from, to time.Time) ([]string, error) {
 	return e.query.DiscoverTraceTags(ctx, from, to)

@@ -115,6 +115,18 @@ func (b *HybridBackend) StreamMetricSeries(ctx context.Context, query logengine.
 	return base.StreamMetricSeries(ctx, query, from, to, yield)
 }
 
+func (b *HybridBackend) DiscoverServices(ctx context.Context, tenant string, from, to time.Time, signals []logengine.Signal) ([]logengine.DiscoveredService, bool, error) {
+	base, err := b.baseOrErr()
+	if err != nil {
+		return nil, false, err
+	}
+	source, ok := base.(serviceDiscoveryBackend)
+	if !ok {
+		return nil, false, fmt.Errorf("service discovery is not supported by the configured logs/metrics backend")
+	}
+	return source.DiscoverServices(ctx, tenant, from, to, signals)
+}
+
 func (b *HybridBackend) QueryLogs(ctx context.Context, query, service string, from, to time.Time, limit int) ([]logengine.LogRecord, error) {
 	base, err := b.baseOrErr()
 	if err != nil {

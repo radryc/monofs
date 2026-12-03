@@ -484,6 +484,31 @@ func (s *Server) GetAttr(ctx context.Context, req *pb.GetAttrRequest) (*pb.GetAt
 		}, nil
 	}
 
+	// Check the failover cache for files whose origin node is unavailable,
+	// matching the fallback Lookup and Read already provide.
+	if failoverMeta, ok := s.checkFailoverCache(storageID, filePath); ok {
+		mode := failoverMeta.Mode
+		nlink := uint32(1)
+		if failoverMeta.IsDir {
+			mode = mode | uint32(syscall.S_IFDIR)
+			nlink = 2
+		} else {
+			mode = mode | uint32(syscall.S_IFREG)
+		}
+		return &pb.GetAttrResponse{
+			Ino:   hashPath(path),
+			Mode:  mode,
+			Size:  failoverMeta.Size,
+			Mtime: failoverMeta.Mtime,
+			Atime: failoverMeta.Mtime,
+			Ctime: failoverMeta.Mtime,
+			Nlink: nlink,
+			Uid:   uint32(1000),
+			Gid:   uint32(1000),
+			Found: true,
+		}, nil
+	}
+
 	// NEW: Forward to correct node if not handling locally (and not already forwarded)
 	if s.enableForwarding && !isAlreadyForwarded(ctx) {
 		targetNode := s.getTargetNode(storageID, filePath)
@@ -1253,6 +1278,78 @@ func (s *Server) StreamMetricSeries(req *pb.QueryMetricsRequest, stream grpc.Ser
 	return nil
 }
 
+// QueryServiceDiscovery implements the manifest-backed service catalog RPC.
+func (s *Server) QueryServiceDiscovery(ctx context.Context, req *pb.ServiceDiscoveryRequest) (*pb.ServiceDiscoveryResponse, error) {
+	backend, err := s.doctorBackendOrErr()
+	if err != nil {
+		return nil, status.Errorf(codes.Unavailable, "%v", err)
+	}
+	from := time.Unix(0, req.GetFromUnixNano()).UTC()
+	to := time.Unix(0, req.GetToUnixNano()).UTC()
+	if req.GetFromUnixNano() == 0 {
+		from = time.Time{}
+	}
+	if req.GetToUnixNano() == 0 {
+		to = time.Time{}
+	}
+	queryCtx := ctx
+	if req.GetVisiblePartitionsSet() {
+		queryCtx = logengine.WithQueryScope(queryCtx, requestQueryScope(req.GetVisiblePartitions(), true))
+	}
+	signals, err := serviceDiscoverySignals(req.GetSignals())
+	if err != nil {
+		return nil, err
+	}
+	source, ok := backend.(serviceDiscoveryBackend)
+	if !ok {
+		return nil, status.Error(codes.Unimplemented, "service discovery is not supported by this node")
+	}
+	services, complete, err := source.DiscoverServices(queryCtx, req.GetTenant(), from, to, signals)
+	if err != nil {
+		return nil, s.telemetryQueryError(queryCtx, "discover services failed", err)
+	}
+	out := make([]*pb.DiscoveredService, 0, len(services))
+	for _, service := range services {
+		out = append(out, &pb.DiscoveredService{
+			Service:           service.Service,
+			Partitions:        append([]string(nil), service.Partitions...),
+			Signals:           append([]string(nil), service.Signals...),
+			FirstSeenUnixNano: unixNanoOrZero(service.FirstSeen),
+			LastSeenUnixNano:  unixNanoOrZero(service.LastSeen),
+			AssetType:         service.AssetType,
+			IdentityKind:      service.IdentityKind,
+			LogCount:          int64(service.LogCount),
+			ErrorCount:        int64(service.ErrorCount),
+			TraceCount:        int64(service.TraceCount),
+			TraceErrorCount:   int64(service.TraceErrorCount),
+			MetricSeriesCount: int64(service.MetricSeries),
+		})
+	}
+	return &pb.ServiceDiscoveryResponse{Services: out, Partial: !complete}, nil
+}
+
+func serviceDiscoverySignals(raw []string) ([]logengine.Signal, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	out := make([]logengine.Signal, 0, len(raw))
+	seen := make(map[string]struct{}, len(raw))
+	for _, value := range raw {
+		signal := logengine.Signal(strings.ToLower(strings.TrimSpace(value)))
+		switch signal {
+		case logengine.SignalLogs, logengine.SignalMetrics, logengine.SignalTraces:
+		default:
+			return nil, status.Errorf(codes.InvalidArgument, "unknown service discovery signal %q", value)
+		}
+		if _, ok := seen[string(signal)]; ok {
+			continue
+		}
+		seen[string(signal)] = struct{}{}
+		out = append(out, signal)
+	}
+	return out, nil
+}
+
 func metricSeriesItemFromMeta(meta logengine.MetricSeriesMeta) *pb.MetricSeriesItem {
 	return &pb.MetricSeriesItem{
 		MetricName:      meta.MetricName,
@@ -1553,7 +1650,13 @@ func (s *Server) IngestLogs(ctx context.Context, req *pb.IngestLogsRequest) (*pb
 	if err != nil {
 		return nil, status.Errorf(codes.Unavailable, "%v", err)
 	}
-	if err := backend.IngestLogs(ctx, req.ChunkId, protoToLogRecords(req.Logs)); err != nil {
+	records := protoToLogRecords(req.Logs)
+	for i := range records {
+		if records[i].Tenant == "" {
+			records[i].Tenant = req.GetTenant()
+		}
+	}
+	if err := backend.IngestLogs(ctx, req.ChunkId, records); err != nil {
 		return nil, status.Errorf(codes.Internal, "ingest logs failed: %v", err)
 	}
 	return &pb.IngestLogsResponse{Ok: true}, nil
@@ -1565,7 +1668,13 @@ func (s *Server) IngestMetrics(ctx context.Context, req *pb.IngestMetricsRequest
 	if err != nil {
 		return nil, status.Errorf(codes.Unavailable, "%v", err)
 	}
-	if err := backend.IngestMetrics(ctx, req.ChunkId, protoToMetricRecords(req.Metrics)); err != nil {
+	records := protoToMetricRecords(req.Metrics)
+	for i := range records {
+		if records[i].Tenant == "" {
+			records[i].Tenant = req.GetTenant()
+		}
+	}
+	if err := backend.IngestMetrics(ctx, req.ChunkId, records); err != nil {
 		return nil, status.Errorf(codes.Internal, "ingest metrics failed: %v", err)
 	}
 	return &pb.IngestMetricsResponse{Ok: true}, nil
@@ -1577,7 +1686,13 @@ func (s *Server) IngestTraces(ctx context.Context, req *pb.IngestTracesRequest) 
 	if err != nil {
 		return nil, status.Errorf(codes.Unavailable, "%v", err)
 	}
-	if err := backend.IngestTraces(ctx, req.ChunkId, protoToSpanRecords(req.Spans)); err != nil {
+	records := protoToSpanRecords(req.Spans)
+	for i := range records {
+		if records[i].Tenant == "" {
+			records[i].Tenant = req.GetTenant()
+		}
+	}
+	if err := backend.IngestTraces(ctx, req.ChunkId, records); err != nil {
 		return nil, status.Errorf(codes.Internal, "ingest traces failed: %v", err)
 	}
 	return &pb.IngestTracesResponse{Ok: true}, nil

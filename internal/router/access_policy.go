@@ -188,8 +188,14 @@ func (r *Router) guardianPartitionVisibility(id authz.Identity) func(displayPath
 }
 
 func (r *Router) logAccessDenied(st *accessPolicyState, id authz.Identity, scope, target string) {
+	if st == nil {
+		return
+	}
 	key := scope + "|" + target + "|" + id.PrincipalID()
 	st.mu.Lock()
+	if st.loggedAt == nil {
+		st.loggedAt = make(map[string]time.Time)
+	}
 	now := time.Now()
 	if last, ok := st.loggedAt[key]; ok && now.Sub(last) < time.Minute {
 		st.mu.Unlock()

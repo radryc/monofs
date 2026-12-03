@@ -11609,6 +11609,281 @@ func (x *MetricSeriesItem) GetDescription() string {
 	return ""
 }
 
+// ServiceDiscoveryRequest selects the service catalog window and signals.
+type ServiceDiscoveryRequest struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Tenant       string                 `protobuf:"bytes,1,opt,name=tenant,proto3" json:"tenant,omitempty"`
+	FromUnixNano int64                  `protobuf:"varint,2,opt,name=from_unix_nano,json=fromUnixNano,proto3" json:"from_unix_nano,omitempty"`
+	ToUnixNano   int64                  `protobuf:"varint,3,opt,name=to_unix_nano,json=toUnixNano,proto3" json:"to_unix_nano,omitempty"`
+	// signals filters the catalog to logs, metrics, and/or traces. Empty means
+	// all signals.
+	Signals              []string `protobuf:"bytes,4,rep,name=signals,proto3" json:"signals,omitempty"`
+	VisiblePartitions    []string `protobuf:"bytes,5,rep,name=visible_partitions,json=visiblePartitions,proto3" json:"visible_partitions,omitempty"`
+	VisiblePartitionsSet bool     `protobuf:"varint,6,opt,name=visible_partitions_set,json=visiblePartitionsSet,proto3" json:"visible_partitions_set,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
+}
+
+func (x *ServiceDiscoveryRequest) Reset() {
+	*x = ServiceDiscoveryRequest{}
+	mi := &file_api_proto_monofs_proto_msgTypes[158]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ServiceDiscoveryRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ServiceDiscoveryRequest) ProtoMessage() {}
+
+func (x *ServiceDiscoveryRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_proto_monofs_proto_msgTypes[158]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ServiceDiscoveryRequest.ProtoReflect.Descriptor instead.
+func (*ServiceDiscoveryRequest) Descriptor() ([]byte, []int) {
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{158}
+}
+
+func (x *ServiceDiscoveryRequest) GetTenant() string {
+	if x != nil {
+		return x.Tenant
+	}
+	return ""
+}
+
+func (x *ServiceDiscoveryRequest) GetFromUnixNano() int64 {
+	if x != nil {
+		return x.FromUnixNano
+	}
+	return 0
+}
+
+func (x *ServiceDiscoveryRequest) GetToUnixNano() int64 {
+	if x != nil {
+		return x.ToUnixNano
+	}
+	return 0
+}
+
+func (x *ServiceDiscoveryRequest) GetSignals() []string {
+	if x != nil {
+		return x.Signals
+	}
+	return nil
+}
+
+func (x *ServiceDiscoveryRequest) GetVisiblePartitions() []string {
+	if x != nil {
+		return x.VisiblePartitions
+	}
+	return nil
+}
+
+func (x *ServiceDiscoveryRequest) GetVisiblePartitionsSet() bool {
+	if x != nil {
+		return x.VisiblePartitionsSet
+	}
+	return false
+}
+
+// DiscoveredService is one service present in the selected window. It is
+// derived from chunk manifests, not sample records.
+type DiscoveredService struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Service           string                 `protobuf:"bytes,1,opt,name=service,proto3" json:"service,omitempty"`
+	Partitions        []string               `protobuf:"bytes,2,rep,name=partitions,proto3" json:"partitions,omitempty"`
+	Signals           []string               `protobuf:"bytes,3,rep,name=signals,proto3" json:"signals,omitempty"`
+	FirstSeenUnixNano int64                  `protobuf:"varint,4,opt,name=first_seen_unix_nano,json=firstSeenUnixNano,proto3" json:"first_seen_unix_nano,omitempty"`
+	LastSeenUnixNano  int64                  `protobuf:"varint,5,opt,name=last_seen_unix_nano,json=lastSeenUnixNano,proto3" json:"last_seen_unix_nano,omitempty"`
+	AssetType         string                 `protobuf:"bytes,6,opt,name=asset_type,json=assetType,proto3" json:"asset_type,omitempty"`
+	IdentityKind      string                 `protobuf:"bytes,7,opt,name=identity_kind,json=identityKind,proto3" json:"identity_kind,omitempty"`
+	LogCount          int64                  `protobuf:"varint,8,opt,name=log_count,json=logCount,proto3" json:"log_count,omitempty"`
+	ErrorCount        int64                  `protobuf:"varint,9,opt,name=error_count,json=errorCount,proto3" json:"error_count,omitempty"`
+	TraceCount        int64                  `protobuf:"varint,10,opt,name=trace_count,json=traceCount,proto3" json:"trace_count,omitempty"`
+	MetricSeriesCount int64                  `protobuf:"varint,11,opt,name=metric_series_count,json=metricSeriesCount,proto3" json:"metric_series_count,omitempty"`
+	TraceErrorCount   int64                  `protobuf:"varint,12,opt,name=trace_error_count,json=traceErrorCount,proto3" json:"trace_error_count,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *DiscoveredService) Reset() {
+	*x = DiscoveredService{}
+	mi := &file_api_proto_monofs_proto_msgTypes[159]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DiscoveredService) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DiscoveredService) ProtoMessage() {}
+
+func (x *DiscoveredService) ProtoReflect() protoreflect.Message {
+	mi := &file_api_proto_monofs_proto_msgTypes[159]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DiscoveredService.ProtoReflect.Descriptor instead.
+func (*DiscoveredService) Descriptor() ([]byte, []int) {
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{159}
+}
+
+func (x *DiscoveredService) GetService() string {
+	if x != nil {
+		return x.Service
+	}
+	return ""
+}
+
+func (x *DiscoveredService) GetPartitions() []string {
+	if x != nil {
+		return x.Partitions
+	}
+	return nil
+}
+
+func (x *DiscoveredService) GetSignals() []string {
+	if x != nil {
+		return x.Signals
+	}
+	return nil
+}
+
+func (x *DiscoveredService) GetFirstSeenUnixNano() int64 {
+	if x != nil {
+		return x.FirstSeenUnixNano
+	}
+	return 0
+}
+
+func (x *DiscoveredService) GetLastSeenUnixNano() int64 {
+	if x != nil {
+		return x.LastSeenUnixNano
+	}
+	return 0
+}
+
+func (x *DiscoveredService) GetAssetType() string {
+	if x != nil {
+		return x.AssetType
+	}
+	return ""
+}
+
+func (x *DiscoveredService) GetIdentityKind() string {
+	if x != nil {
+		return x.IdentityKind
+	}
+	return ""
+}
+
+func (x *DiscoveredService) GetLogCount() int64 {
+	if x != nil {
+		return x.LogCount
+	}
+	return 0
+}
+
+func (x *DiscoveredService) GetErrorCount() int64 {
+	if x != nil {
+		return x.ErrorCount
+	}
+	return 0
+}
+
+func (x *DiscoveredService) GetTraceCount() int64 {
+	if x != nil {
+		return x.TraceCount
+	}
+	return 0
+}
+
+func (x *DiscoveredService) GetMetricSeriesCount() int64 {
+	if x != nil {
+		return x.MetricSeriesCount
+	}
+	return 0
+}
+
+func (x *DiscoveredService) GetTraceErrorCount() int64 {
+	if x != nil {
+		return x.TraceErrorCount
+	}
+	return 0
+}
+
+type ServiceDiscoveryResponse struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Services []*DiscoveredService   `protobuf:"bytes,1,rep,name=services,proto3" json:"services,omitempty"`
+	// partial is true when one or more chunks in the window did not carry the
+	// current discovery manifest schema.
+	Partial       bool `protobuf:"varint,2,opt,name=partial,proto3" json:"partial,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ServiceDiscoveryResponse) Reset() {
+	*x = ServiceDiscoveryResponse{}
+	mi := &file_api_proto_monofs_proto_msgTypes[160]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ServiceDiscoveryResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ServiceDiscoveryResponse) ProtoMessage() {}
+
+func (x *ServiceDiscoveryResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_proto_monofs_proto_msgTypes[160]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ServiceDiscoveryResponse.ProtoReflect.Descriptor instead.
+func (*ServiceDiscoveryResponse) Descriptor() ([]byte, []int) {
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{160}
+}
+
+func (x *ServiceDiscoveryResponse) GetServices() []*DiscoveredService {
+	if x != nil {
+		return x.Services
+	}
+	return nil
+}
+
+func (x *ServiceDiscoveryResponse) GetPartial() bool {
+	if x != nil {
+		return x.Partial
+	}
+	return false
+}
+
 // LogEntry is a single log record for ingest.
 type LogEntry struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
@@ -11626,7 +11901,7 @@ type LogEntry struct {
 
 func (x *LogEntry) Reset() {
 	*x = LogEntry{}
-	mi := &file_api_proto_monofs_proto_msgTypes[158]
+	mi := &file_api_proto_monofs_proto_msgTypes[161]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11638,7 +11913,7 @@ func (x *LogEntry) String() string {
 func (*LogEntry) ProtoMessage() {}
 
 func (x *LogEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[158]
+	mi := &file_api_proto_monofs_proto_msgTypes[161]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11651,7 +11926,7 @@ func (x *LogEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogEntry.ProtoReflect.Descriptor instead.
 func (*LogEntry) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{158}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{161}
 }
 
 func (x *LogEntry) GetTimestampUnixNano() int64 {
@@ -11706,6 +11981,7 @@ func (x *LogEntry) GetLabels() map[string]string {
 type IngestLogsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ChunkId       string                 `protobuf:"bytes,1,opt,name=chunk_id,json=chunkId,proto3" json:"chunk_id,omitempty"`
+	Tenant        string                 `protobuf:"bytes,3,opt,name=tenant,proto3" json:"tenant,omitempty"`
 	Logs          []*LogEntry            `protobuf:"bytes,2,rep,name=logs,proto3" json:"logs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -11713,7 +11989,7 @@ type IngestLogsRequest struct {
 
 func (x *IngestLogsRequest) Reset() {
 	*x = IngestLogsRequest{}
-	mi := &file_api_proto_monofs_proto_msgTypes[159]
+	mi := &file_api_proto_monofs_proto_msgTypes[162]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11725,7 +12001,7 @@ func (x *IngestLogsRequest) String() string {
 func (*IngestLogsRequest) ProtoMessage() {}
 
 func (x *IngestLogsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[159]
+	mi := &file_api_proto_monofs_proto_msgTypes[162]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11738,12 +12014,19 @@ func (x *IngestLogsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IngestLogsRequest.ProtoReflect.Descriptor instead.
 func (*IngestLogsRequest) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{159}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{162}
 }
 
 func (x *IngestLogsRequest) GetChunkId() string {
 	if x != nil {
 		return x.ChunkId
+	}
+	return ""
+}
+
+func (x *IngestLogsRequest) GetTenant() string {
+	if x != nil {
+		return x.Tenant
 	}
 	return ""
 }
@@ -11764,7 +12047,7 @@ type IngestLogsResponse struct {
 
 func (x *IngestLogsResponse) Reset() {
 	*x = IngestLogsResponse{}
-	mi := &file_api_proto_monofs_proto_msgTypes[160]
+	mi := &file_api_proto_monofs_proto_msgTypes[163]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11776,7 +12059,7 @@ func (x *IngestLogsResponse) String() string {
 func (*IngestLogsResponse) ProtoMessage() {}
 
 func (x *IngestLogsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[160]
+	mi := &file_api_proto_monofs_proto_msgTypes[163]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11789,7 +12072,7 @@ func (x *IngestLogsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IngestLogsResponse.ProtoReflect.Descriptor instead.
 func (*IngestLogsResponse) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{160}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{163}
 }
 
 func (x *IngestLogsResponse) GetOk() bool {
@@ -11818,7 +12101,7 @@ type MetricEntry struct {
 
 func (x *MetricEntry) Reset() {
 	*x = MetricEntry{}
-	mi := &file_api_proto_monofs_proto_msgTypes[161]
+	mi := &file_api_proto_monofs_proto_msgTypes[164]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11830,7 +12113,7 @@ func (x *MetricEntry) String() string {
 func (*MetricEntry) ProtoMessage() {}
 
 func (x *MetricEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[161]
+	mi := &file_api_proto_monofs_proto_msgTypes[164]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11843,7 +12126,7 @@ func (x *MetricEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetricEntry.ProtoReflect.Descriptor instead.
 func (*MetricEntry) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{161}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{164}
 }
 
 func (x *MetricEntry) GetTimestampUnixNano() int64 {
@@ -11919,6 +12202,7 @@ func (x *MetricEntry) GetDescription() string {
 type IngestMetricsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ChunkId       string                 `protobuf:"bytes,1,opt,name=chunk_id,json=chunkId,proto3" json:"chunk_id,omitempty"`
+	Tenant        string                 `protobuf:"bytes,3,opt,name=tenant,proto3" json:"tenant,omitempty"`
 	Metrics       []*MetricEntry         `protobuf:"bytes,2,rep,name=metrics,proto3" json:"metrics,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -11926,7 +12210,7 @@ type IngestMetricsRequest struct {
 
 func (x *IngestMetricsRequest) Reset() {
 	*x = IngestMetricsRequest{}
-	mi := &file_api_proto_monofs_proto_msgTypes[162]
+	mi := &file_api_proto_monofs_proto_msgTypes[165]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11938,7 +12222,7 @@ func (x *IngestMetricsRequest) String() string {
 func (*IngestMetricsRequest) ProtoMessage() {}
 
 func (x *IngestMetricsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[162]
+	mi := &file_api_proto_monofs_proto_msgTypes[165]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11951,12 +12235,19 @@ func (x *IngestMetricsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IngestMetricsRequest.ProtoReflect.Descriptor instead.
 func (*IngestMetricsRequest) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{162}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{165}
 }
 
 func (x *IngestMetricsRequest) GetChunkId() string {
 	if x != nil {
 		return x.ChunkId
+	}
+	return ""
+}
+
+func (x *IngestMetricsRequest) GetTenant() string {
+	if x != nil {
+		return x.Tenant
 	}
 	return ""
 }
@@ -11977,7 +12268,7 @@ type IngestMetricsResponse struct {
 
 func (x *IngestMetricsResponse) Reset() {
 	*x = IngestMetricsResponse{}
-	mi := &file_api_proto_monofs_proto_msgTypes[163]
+	mi := &file_api_proto_monofs_proto_msgTypes[166]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11989,7 +12280,7 @@ func (x *IngestMetricsResponse) String() string {
 func (*IngestMetricsResponse) ProtoMessage() {}
 
 func (x *IngestMetricsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[163]
+	mi := &file_api_proto_monofs_proto_msgTypes[166]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12002,7 +12293,7 @@ func (x *IngestMetricsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IngestMetricsResponse.ProtoReflect.Descriptor instead.
 func (*IngestMetricsResponse) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{163}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{166}
 }
 
 func (x *IngestMetricsResponse) GetOk() bool {
@@ -12030,7 +12321,7 @@ type SpanEntry struct {
 
 func (x *SpanEntry) Reset() {
 	*x = SpanEntry{}
-	mi := &file_api_proto_monofs_proto_msgTypes[164]
+	mi := &file_api_proto_monofs_proto_msgTypes[167]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12042,7 +12333,7 @@ func (x *SpanEntry) String() string {
 func (*SpanEntry) ProtoMessage() {}
 
 func (x *SpanEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[164]
+	mi := &file_api_proto_monofs_proto_msgTypes[167]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12055,7 +12346,7 @@ func (x *SpanEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SpanEntry.ProtoReflect.Descriptor instead.
 func (*SpanEntry) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{164}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{167}
 }
 
 func (x *SpanEntry) GetStartUnixNano() int64 {
@@ -12124,6 +12415,7 @@ func (x *SpanEntry) GetAttributes() map[string]string {
 type IngestTracesRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ChunkId       string                 `protobuf:"bytes,1,opt,name=chunk_id,json=chunkId,proto3" json:"chunk_id,omitempty"`
+	Tenant        string                 `protobuf:"bytes,3,opt,name=tenant,proto3" json:"tenant,omitempty"`
 	Spans         []*SpanEntry           `protobuf:"bytes,2,rep,name=spans,proto3" json:"spans,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -12131,7 +12423,7 @@ type IngestTracesRequest struct {
 
 func (x *IngestTracesRequest) Reset() {
 	*x = IngestTracesRequest{}
-	mi := &file_api_proto_monofs_proto_msgTypes[165]
+	mi := &file_api_proto_monofs_proto_msgTypes[168]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12143,7 +12435,7 @@ func (x *IngestTracesRequest) String() string {
 func (*IngestTracesRequest) ProtoMessage() {}
 
 func (x *IngestTracesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[165]
+	mi := &file_api_proto_monofs_proto_msgTypes[168]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12156,12 +12448,19 @@ func (x *IngestTracesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IngestTracesRequest.ProtoReflect.Descriptor instead.
 func (*IngestTracesRequest) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{165}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{168}
 }
 
 func (x *IngestTracesRequest) GetChunkId() string {
 	if x != nil {
 		return x.ChunkId
+	}
+	return ""
+}
+
+func (x *IngestTracesRequest) GetTenant() string {
+	if x != nil {
+		return x.Tenant
 	}
 	return ""
 }
@@ -12182,7 +12481,7 @@ type IngestTracesResponse struct {
 
 func (x *IngestTracesResponse) Reset() {
 	*x = IngestTracesResponse{}
-	mi := &file_api_proto_monofs_proto_msgTypes[166]
+	mi := &file_api_proto_monofs_proto_msgTypes[169]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12194,7 +12493,7 @@ func (x *IngestTracesResponse) String() string {
 func (*IngestTracesResponse) ProtoMessage() {}
 
 func (x *IngestTracesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[166]
+	mi := &file_api_proto_monofs_proto_msgTypes[169]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12207,7 +12506,7 @@ func (x *IngestTracesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IngestTracesResponse.ProtoReflect.Descriptor instead.
 func (*IngestTracesResponse) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{166}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{169}
 }
 
 func (x *IngestTracesResponse) GetOk() bool {
@@ -12237,7 +12536,7 @@ type QueryLedgerRequest struct {
 
 func (x *QueryLedgerRequest) Reset() {
 	*x = QueryLedgerRequest{}
-	mi := &file_api_proto_monofs_proto_msgTypes[167]
+	mi := &file_api_proto_monofs_proto_msgTypes[170]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12249,7 +12548,7 @@ func (x *QueryLedgerRequest) String() string {
 func (*QueryLedgerRequest) ProtoMessage() {}
 
 func (x *QueryLedgerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[167]
+	mi := &file_api_proto_monofs_proto_msgTypes[170]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12262,7 +12561,7 @@ func (x *QueryLedgerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryLedgerRequest.ProtoReflect.Descriptor instead.
 func (*QueryLedgerRequest) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{167}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{170}
 }
 
 func (x *QueryLedgerRequest) GetWorkspaceId() string {
@@ -12362,7 +12661,7 @@ type QueryLedgerResponse struct {
 
 func (x *QueryLedgerResponse) Reset() {
 	*x = QueryLedgerResponse{}
-	mi := &file_api_proto_monofs_proto_msgTypes[168]
+	mi := &file_api_proto_monofs_proto_msgTypes[171]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12374,7 +12673,7 @@ func (x *QueryLedgerResponse) String() string {
 func (*QueryLedgerResponse) ProtoMessage() {}
 
 func (x *QueryLedgerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[168]
+	mi := &file_api_proto_monofs_proto_msgTypes[171]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12387,7 +12686,7 @@ func (x *QueryLedgerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryLedgerResponse.ProtoReflect.Descriptor instead.
 func (*QueryLedgerResponse) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{168}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{171}
 }
 
 func (x *QueryLedgerResponse) GetCommits() []*LocalCommit {
@@ -12436,7 +12735,7 @@ type AppendLedgerEntriesRequest struct {
 
 func (x *AppendLedgerEntriesRequest) Reset() {
 	*x = AppendLedgerEntriesRequest{}
-	mi := &file_api_proto_monofs_proto_msgTypes[169]
+	mi := &file_api_proto_monofs_proto_msgTypes[172]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12448,7 +12747,7 @@ func (x *AppendLedgerEntriesRequest) String() string {
 func (*AppendLedgerEntriesRequest) ProtoMessage() {}
 
 func (x *AppendLedgerEntriesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[169]
+	mi := &file_api_proto_monofs_proto_msgTypes[172]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12461,7 +12760,7 @@ func (x *AppendLedgerEntriesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AppendLedgerEntriesRequest.ProtoReflect.Descriptor instead.
 func (*AppendLedgerEntriesRequest) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{169}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{172}
 }
 
 func (x *AppendLedgerEntriesRequest) GetCommits() []*LocalCommit {
@@ -12496,7 +12795,7 @@ type AppendLedgerEntriesResponse struct {
 
 func (x *AppendLedgerEntriesResponse) Reset() {
 	*x = AppendLedgerEntriesResponse{}
-	mi := &file_api_proto_monofs_proto_msgTypes[170]
+	mi := &file_api_proto_monofs_proto_msgTypes[173]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12508,7 +12807,7 @@ func (x *AppendLedgerEntriesResponse) String() string {
 func (*AppendLedgerEntriesResponse) ProtoMessage() {}
 
 func (x *AppendLedgerEntriesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[170]
+	mi := &file_api_proto_monofs_proto_msgTypes[173]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12521,7 +12820,7 @@ func (x *AppendLedgerEntriesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AppendLedgerEntriesResponse.ProtoReflect.Descriptor instead.
 func (*AppendLedgerEntriesResponse) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{170}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{173}
 }
 
 func (x *AppendLedgerEntriesResponse) GetSuccess() bool {
@@ -12566,7 +12865,7 @@ type LocalCommit struct {
 
 func (x *LocalCommit) Reset() {
 	*x = LocalCommit{}
-	mi := &file_api_proto_monofs_proto_msgTypes[171]
+	mi := &file_api_proto_monofs_proto_msgTypes[174]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12578,7 +12877,7 @@ func (x *LocalCommit) String() string {
 func (*LocalCommit) ProtoMessage() {}
 
 func (x *LocalCommit) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[171]
+	mi := &file_api_proto_monofs_proto_msgTypes[174]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12591,7 +12890,7 @@ func (x *LocalCommit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LocalCommit.ProtoReflect.Descriptor instead.
 func (*LocalCommit) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{171}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{174}
 }
 
 func (x *LocalCommit) GetLocalCommitId() string {
@@ -12706,7 +13005,7 @@ type PushOutcome struct {
 
 func (x *PushOutcome) Reset() {
 	*x = PushOutcome{}
-	mi := &file_api_proto_monofs_proto_msgTypes[172]
+	mi := &file_api_proto_monofs_proto_msgTypes[175]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12718,7 +13017,7 @@ func (x *PushOutcome) String() string {
 func (*PushOutcome) ProtoMessage() {}
 
 func (x *PushOutcome) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[172]
+	mi := &file_api_proto_monofs_proto_msgTypes[175]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12731,7 +13030,7 @@ func (x *PushOutcome) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PushOutcome.ProtoReflect.Descriptor instead.
 func (*PushOutcome) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{172}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{175}
 }
 
 func (x *PushOutcome) GetPushOutcomeId() string {
@@ -12840,7 +13139,7 @@ type RefreshEvent struct {
 
 func (x *RefreshEvent) Reset() {
 	*x = RefreshEvent{}
-	mi := &file_api_proto_monofs_proto_msgTypes[173]
+	mi := &file_api_proto_monofs_proto_msgTypes[176]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12852,7 +13151,7 @@ func (x *RefreshEvent) String() string {
 func (*RefreshEvent) ProtoMessage() {}
 
 func (x *RefreshEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[173]
+	mi := &file_api_proto_monofs_proto_msgTypes[176]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12865,7 +13164,7 @@ func (x *RefreshEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RefreshEvent.ProtoReflect.Descriptor instead.
 func (*RefreshEvent) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{173}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{176}
 }
 
 func (x *RefreshEvent) GetRefreshEventId() string {
@@ -12930,7 +13229,7 @@ type UpstreamLogRequest struct {
 
 func (x *UpstreamLogRequest) Reset() {
 	*x = UpstreamLogRequest{}
-	mi := &file_api_proto_monofs_proto_msgTypes[174]
+	mi := &file_api_proto_monofs_proto_msgTypes[177]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12942,7 +13241,7 @@ func (x *UpstreamLogRequest) String() string {
 func (*UpstreamLogRequest) ProtoMessage() {}
 
 func (x *UpstreamLogRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[174]
+	mi := &file_api_proto_monofs_proto_msgTypes[177]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12955,7 +13254,7 @@ func (x *UpstreamLogRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpstreamLogRequest.ProtoReflect.Descriptor instead.
 func (*UpstreamLogRequest) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{174}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{177}
 }
 
 func (x *UpstreamLogRequest) GetRepoUrl() string {
@@ -12992,7 +13291,7 @@ type UpstreamLogEntry struct {
 
 func (x *UpstreamLogEntry) Reset() {
 	*x = UpstreamLogEntry{}
-	mi := &file_api_proto_monofs_proto_msgTypes[175]
+	mi := &file_api_proto_monofs_proto_msgTypes[178]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13004,7 +13303,7 @@ func (x *UpstreamLogEntry) String() string {
 func (*UpstreamLogEntry) ProtoMessage() {}
 
 func (x *UpstreamLogEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[175]
+	mi := &file_api_proto_monofs_proto_msgTypes[178]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13017,7 +13316,7 @@ func (x *UpstreamLogEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpstreamLogEntry.ProtoReflect.Descriptor instead.
 func (*UpstreamLogEntry) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{175}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{178}
 }
 
 func (x *UpstreamLogEntry) GetHash() string {
@@ -13064,7 +13363,7 @@ type UpstreamLogResponse struct {
 
 func (x *UpstreamLogResponse) Reset() {
 	*x = UpstreamLogResponse{}
-	mi := &file_api_proto_monofs_proto_msgTypes[176]
+	mi := &file_api_proto_monofs_proto_msgTypes[179]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13076,7 +13375,7 @@ func (x *UpstreamLogResponse) String() string {
 func (*UpstreamLogResponse) ProtoMessage() {}
 
 func (x *UpstreamLogResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[176]
+	mi := &file_api_proto_monofs_proto_msgTypes[179]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13089,7 +13388,7 @@ func (x *UpstreamLogResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpstreamLogResponse.ProtoReflect.Descriptor instead.
 func (*UpstreamLogResponse) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{176}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{179}
 }
 
 func (x *UpstreamLogResponse) GetEntries() []*UpstreamLogEntry {
@@ -13108,7 +13407,7 @@ type UpstreamTagsRequest struct {
 
 func (x *UpstreamTagsRequest) Reset() {
 	*x = UpstreamTagsRequest{}
-	mi := &file_api_proto_monofs_proto_msgTypes[177]
+	mi := &file_api_proto_monofs_proto_msgTypes[180]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13120,7 +13419,7 @@ func (x *UpstreamTagsRequest) String() string {
 func (*UpstreamTagsRequest) ProtoMessage() {}
 
 func (x *UpstreamTagsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[177]
+	mi := &file_api_proto_monofs_proto_msgTypes[180]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13133,7 +13432,7 @@ func (x *UpstreamTagsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpstreamTagsRequest.ProtoReflect.Descriptor instead.
 func (*UpstreamTagsRequest) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{177}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{180}
 }
 
 func (x *UpstreamTagsRequest) GetRepoUrl() string {
@@ -13154,7 +13453,7 @@ type UpstreamTag struct {
 
 func (x *UpstreamTag) Reset() {
 	*x = UpstreamTag{}
-	mi := &file_api_proto_monofs_proto_msgTypes[178]
+	mi := &file_api_proto_monofs_proto_msgTypes[181]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13166,7 +13465,7 @@ func (x *UpstreamTag) String() string {
 func (*UpstreamTag) ProtoMessage() {}
 
 func (x *UpstreamTag) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[178]
+	mi := &file_api_proto_monofs_proto_msgTypes[181]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13179,7 +13478,7 @@ func (x *UpstreamTag) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpstreamTag.ProtoReflect.Descriptor instead.
 func (*UpstreamTag) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{178}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{181}
 }
 
 func (x *UpstreamTag) GetName() string {
@@ -13212,7 +13511,7 @@ type UpstreamTagsResponse struct {
 
 func (x *UpstreamTagsResponse) Reset() {
 	*x = UpstreamTagsResponse{}
-	mi := &file_api_proto_monofs_proto_msgTypes[179]
+	mi := &file_api_proto_monofs_proto_msgTypes[182]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13224,7 +13523,7 @@ func (x *UpstreamTagsResponse) String() string {
 func (*UpstreamTagsResponse) ProtoMessage() {}
 
 func (x *UpstreamTagsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[179]
+	mi := &file_api_proto_monofs_proto_msgTypes[182]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13237,7 +13536,7 @@ func (x *UpstreamTagsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpstreamTagsResponse.ProtoReflect.Descriptor instead.
 func (*UpstreamTagsResponse) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{179}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{182}
 }
 
 func (x *UpstreamTagsResponse) GetTags() []*UpstreamTag {
@@ -13258,7 +13557,7 @@ type UpstreamBlameRequest struct {
 
 func (x *UpstreamBlameRequest) Reset() {
 	*x = UpstreamBlameRequest{}
-	mi := &file_api_proto_monofs_proto_msgTypes[180]
+	mi := &file_api_proto_monofs_proto_msgTypes[183]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13270,7 +13569,7 @@ func (x *UpstreamBlameRequest) String() string {
 func (*UpstreamBlameRequest) ProtoMessage() {}
 
 func (x *UpstreamBlameRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[180]
+	mi := &file_api_proto_monofs_proto_msgTypes[183]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13283,7 +13582,7 @@ func (x *UpstreamBlameRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpstreamBlameRequest.ProtoReflect.Descriptor instead.
 func (*UpstreamBlameRequest) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{180}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{183}
 }
 
 func (x *UpstreamBlameRequest) GetRepoUrl() string {
@@ -13320,7 +13619,7 @@ type UpstreamBlameLine struct {
 
 func (x *UpstreamBlameLine) Reset() {
 	*x = UpstreamBlameLine{}
-	mi := &file_api_proto_monofs_proto_msgTypes[181]
+	mi := &file_api_proto_monofs_proto_msgTypes[184]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13332,7 +13631,7 @@ func (x *UpstreamBlameLine) String() string {
 func (*UpstreamBlameLine) ProtoMessage() {}
 
 func (x *UpstreamBlameLine) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[181]
+	mi := &file_api_proto_monofs_proto_msgTypes[184]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13345,7 +13644,7 @@ func (x *UpstreamBlameLine) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpstreamBlameLine.ProtoReflect.Descriptor instead.
 func (*UpstreamBlameLine) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{181}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{184}
 }
 
 func (x *UpstreamBlameLine) GetLineNo() int32 {
@@ -13392,7 +13691,7 @@ type UpstreamBlameResponse struct {
 
 func (x *UpstreamBlameResponse) Reset() {
 	*x = UpstreamBlameResponse{}
-	mi := &file_api_proto_monofs_proto_msgTypes[182]
+	mi := &file_api_proto_monofs_proto_msgTypes[185]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13404,7 +13703,7 @@ func (x *UpstreamBlameResponse) String() string {
 func (*UpstreamBlameResponse) ProtoMessage() {}
 
 func (x *UpstreamBlameResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[182]
+	mi := &file_api_proto_monofs_proto_msgTypes[185]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13417,7 +13716,7 @@ func (x *UpstreamBlameResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpstreamBlameResponse.ProtoReflect.Descriptor instead.
 func (*UpstreamBlameResponse) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{182}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{185}
 }
 
 func (x *UpstreamBlameResponse) GetLines() []*UpstreamBlameLine {
@@ -13444,7 +13743,7 @@ type QueryDuckDBSQLRequest struct {
 
 func (x *QueryDuckDBSQLRequest) Reset() {
 	*x = QueryDuckDBSQLRequest{}
-	mi := &file_api_proto_monofs_proto_msgTypes[183]
+	mi := &file_api_proto_monofs_proto_msgTypes[186]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13456,7 +13755,7 @@ func (x *QueryDuckDBSQLRequest) String() string {
 func (*QueryDuckDBSQLRequest) ProtoMessage() {}
 
 func (x *QueryDuckDBSQLRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[183]
+	mi := &file_api_proto_monofs_proto_msgTypes[186]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13469,7 +13768,7 @@ func (x *QueryDuckDBSQLRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryDuckDBSQLRequest.ProtoReflect.Descriptor instead.
 func (*QueryDuckDBSQLRequest) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{183}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{186}
 }
 
 func (x *QueryDuckDBSQLRequest) GetDataset() string {
@@ -13530,7 +13829,7 @@ type QueryDuckDBSQLResponse struct {
 
 func (x *QueryDuckDBSQLResponse) Reset() {
 	*x = QueryDuckDBSQLResponse{}
-	mi := &file_api_proto_monofs_proto_msgTypes[184]
+	mi := &file_api_proto_monofs_proto_msgTypes[187]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13542,7 +13841,7 @@ func (x *QueryDuckDBSQLResponse) String() string {
 func (*QueryDuckDBSQLResponse) ProtoMessage() {}
 
 func (x *QueryDuckDBSQLResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[184]
+	mi := &file_api_proto_monofs_proto_msgTypes[187]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13555,7 +13854,7 @@ func (x *QueryDuckDBSQLResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryDuckDBSQLResponse.ProtoReflect.Descriptor instead.
 func (*QueryDuckDBSQLResponse) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{184}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{187}
 }
 
 func (x *QueryDuckDBSQLResponse) GetResultsJson() string {
@@ -13579,7 +13878,7 @@ type BackendMatcher struct {
 
 func (x *BackendMatcher) Reset() {
 	*x = BackendMatcher{}
-	mi := &file_api_proto_monofs_proto_msgTypes[185]
+	mi := &file_api_proto_monofs_proto_msgTypes[188]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13591,7 +13890,7 @@ func (x *BackendMatcher) String() string {
 func (*BackendMatcher) ProtoMessage() {}
 
 func (x *BackendMatcher) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[185]
+	mi := &file_api_proto_monofs_proto_msgTypes[188]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13604,7 +13903,7 @@ func (x *BackendMatcher) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackendMatcher.ProtoReflect.Descriptor instead.
 func (*BackendMatcher) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{185}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{188}
 }
 
 func (x *BackendMatcher) GetIds() []string {
@@ -13656,7 +13955,7 @@ type BackendSelector struct {
 
 func (x *BackendSelector) Reset() {
 	*x = BackendSelector{}
-	mi := &file_api_proto_monofs_proto_msgTypes[186]
+	mi := &file_api_proto_monofs_proto_msgTypes[189]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13668,7 +13967,7 @@ func (x *BackendSelector) String() string {
 func (*BackendSelector) ProtoMessage() {}
 
 func (x *BackendSelector) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[186]
+	mi := &file_api_proto_monofs_proto_msgTypes[189]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13681,7 +13980,7 @@ func (x *BackendSelector) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackendSelector.ProtoReflect.Descriptor instead.
 func (*BackendSelector) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{186}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{189}
 }
 
 func (x *BackendSelector) GetInclude() []*BackendMatcher {
@@ -13744,7 +14043,7 @@ type QuerySQLRequest struct {
 
 func (x *QuerySQLRequest) Reset() {
 	*x = QuerySQLRequest{}
-	mi := &file_api_proto_monofs_proto_msgTypes[187]
+	mi := &file_api_proto_monofs_proto_msgTypes[190]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13756,7 +14055,7 @@ func (x *QuerySQLRequest) String() string {
 func (*QuerySQLRequest) ProtoMessage() {}
 
 func (x *QuerySQLRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[187]
+	mi := &file_api_proto_monofs_proto_msgTypes[190]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13769,7 +14068,7 @@ func (x *QuerySQLRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QuerySQLRequest.ProtoReflect.Descriptor instead.
 func (*QuerySQLRequest) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{187}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{190}
 }
 
 func (x *QuerySQLRequest) GetDataset() string {
@@ -13844,7 +14143,7 @@ type QuerySQLResponse struct {
 
 func (x *QuerySQLResponse) Reset() {
 	*x = QuerySQLResponse{}
-	mi := &file_api_proto_monofs_proto_msgTypes[188]
+	mi := &file_api_proto_monofs_proto_msgTypes[191]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13856,7 +14155,7 @@ func (x *QuerySQLResponse) String() string {
 func (*QuerySQLResponse) ProtoMessage() {}
 
 func (x *QuerySQLResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[188]
+	mi := &file_api_proto_monofs_proto_msgTypes[191]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13869,7 +14168,7 @@ func (x *QuerySQLResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QuerySQLResponse.ProtoReflect.Descriptor instead.
 func (*QuerySQLResponse) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{188}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{191}
 }
 
 func (x *QuerySQLResponse) GetResultsJson() string {
@@ -13896,7 +14195,7 @@ type QueryPartialRequest struct {
 
 func (x *QueryPartialRequest) Reset() {
 	*x = QueryPartialRequest{}
-	mi := &file_api_proto_monofs_proto_msgTypes[189]
+	mi := &file_api_proto_monofs_proto_msgTypes[192]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13908,7 +14207,7 @@ func (x *QueryPartialRequest) String() string {
 func (*QueryPartialRequest) ProtoMessage() {}
 
 func (x *QueryPartialRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[189]
+	mi := &file_api_proto_monofs_proto_msgTypes[192]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13921,7 +14220,7 @@ func (x *QueryPartialRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryPartialRequest.ProtoReflect.Descriptor instead.
 func (*QueryPartialRequest) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{189}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{192}
 }
 
 func (x *QueryPartialRequest) GetDataset() string {
@@ -13989,7 +14288,7 @@ type QueryPartialResponse struct {
 
 func (x *QueryPartialResponse) Reset() {
 	*x = QueryPartialResponse{}
-	mi := &file_api_proto_monofs_proto_msgTypes[190]
+	mi := &file_api_proto_monofs_proto_msgTypes[193]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14001,7 +14300,7 @@ func (x *QueryPartialResponse) String() string {
 func (*QueryPartialResponse) ProtoMessage() {}
 
 func (x *QueryPartialResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_monofs_proto_msgTypes[190]
+	mi := &file_api_proto_monofs_proto_msgTypes[193]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14014,7 +14313,7 @@ func (x *QueryPartialResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryPartialResponse.ProtoReflect.Descriptor instead.
 func (*QueryPartialResponse) Descriptor() ([]byte, []int) {
-	return file_api_proto_monofs_proto_rawDescGZIP(), []int{190}
+	return file_api_proto_monofs_proto_rawDescGZIP(), []int{193}
 }
 
 func (x *QueryPartialResponse) GetResultsJson() string {
@@ -14974,7 +15273,37 @@ const file_api_proto_monofs_proto_rawDesc = "" +
 	"\vdescription\x18\b \x01(\tR\vdescription\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xb0\x02\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xf8\x01\n" +
+	"\x17ServiceDiscoveryRequest\x12\x16\n" +
+	"\x06tenant\x18\x01 \x01(\tR\x06tenant\x12$\n" +
+	"\x0efrom_unix_nano\x18\x02 \x01(\x03R\ffromUnixNano\x12 \n" +
+	"\fto_unix_nano\x18\x03 \x01(\x03R\n" +
+	"toUnixNano\x12\x18\n" +
+	"\asignals\x18\x04 \x03(\tR\asignals\x12-\n" +
+	"\x12visible_partitions\x18\x05 \x03(\tR\x11visiblePartitions\x124\n" +
+	"\x16visible_partitions_set\x18\x06 \x01(\bR\x14visiblePartitionsSet\"\xc6\x03\n" +
+	"\x11DiscoveredService\x12\x18\n" +
+	"\aservice\x18\x01 \x01(\tR\aservice\x12\x1e\n" +
+	"\n" +
+	"partitions\x18\x02 \x03(\tR\n" +
+	"partitions\x12\x18\n" +
+	"\asignals\x18\x03 \x03(\tR\asignals\x12/\n" +
+	"\x14first_seen_unix_nano\x18\x04 \x01(\x03R\x11firstSeenUnixNano\x12-\n" +
+	"\x13last_seen_unix_nano\x18\x05 \x01(\x03R\x10lastSeenUnixNano\x12\x1d\n" +
+	"\n" +
+	"asset_type\x18\x06 \x01(\tR\tassetType\x12#\n" +
+	"\ridentity_kind\x18\a \x01(\tR\fidentityKind\x12\x1b\n" +
+	"\tlog_count\x18\b \x01(\x03R\blogCount\x12\x1f\n" +
+	"\verror_count\x18\t \x01(\x03R\n" +
+	"errorCount\x12\x1f\n" +
+	"\vtrace_count\x18\n" +
+	" \x01(\x03R\n" +
+	"traceCount\x12.\n" +
+	"\x13metric_series_count\x18\v \x01(\x03R\x11metricSeriesCount\x12*\n" +
+	"\x11trace_error_count\x18\f \x01(\x03R\x0ftraceErrorCount\"k\n" +
+	"\x18ServiceDiscoveryResponse\x125\n" +
+	"\bservices\x18\x01 \x03(\v2\x19.monofs.DiscoveredServiceR\bservices\x12\x18\n" +
+	"\apartial\x18\x02 \x01(\bR\apartial\"\xb0\x02\n" +
 	"\bLogEntry\x12.\n" +
 	"\x13timestamp_unix_nano\x18\x01 \x01(\x03R\x11timestampUnixNano\x12\x14\n" +
 	"\x05level\x18\x02 \x01(\tR\x05level\x12\x18\n" +
@@ -14986,9 +15315,10 @@ const file_api_proto_monofs_proto_rawDesc = "" +
 	"\x06labels\x18\a \x03(\v2\x1c.monofs.LogEntry.LabelsEntryR\x06labels\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"T\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"l\n" +
 	"\x11IngestLogsRequest\x12\x19\n" +
-	"\bchunk_id\x18\x01 \x01(\tR\achunkId\x12$\n" +
+	"\bchunk_id\x18\x01 \x01(\tR\achunkId\x12\x16\n" +
+	"\x06tenant\x18\x03 \x01(\tR\x06tenant\x12$\n" +
 	"\x04logs\x18\x02 \x03(\v2\x10.monofs.LogEntryR\x04logs\"$\n" +
 	"\x12IngestLogsResponse\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\"\xac\x03\n" +
@@ -15008,9 +15338,10 @@ const file_api_proto_monofs_proto_rawDesc = "" +
 	" \x01(\tR\vdescription\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"`\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"x\n" +
 	"\x14IngestMetricsRequest\x12\x19\n" +
-	"\bchunk_id\x18\x01 \x01(\tR\achunkId\x12-\n" +
+	"\bchunk_id\x18\x01 \x01(\tR\achunkId\x12\x16\n" +
+	"\x06tenant\x18\x03 \x01(\tR\x06tenant\x12-\n" +
 	"\ametrics\x18\x02 \x03(\v2\x13.monofs.MetricEntryR\ametrics\"'\n" +
 	"\x15IngestMetricsResponse\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\"\x82\x03\n" +
@@ -15029,9 +15360,10 @@ const file_api_proto_monofs_proto_rawDesc = "" +
 	"attributes\x1a=\n" +
 	"\x0fAttributesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"Y\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"q\n" +
 	"\x13IngestTracesRequest\x12\x19\n" +
-	"\bchunk_id\x18\x01 \x01(\tR\achunkId\x12'\n" +
+	"\bchunk_id\x18\x01 \x01(\tR\achunkId\x12\x16\n" +
+	"\x06tenant\x18\x03 \x01(\tR\x06tenant\x12'\n" +
 	"\x05spans\x18\x02 \x03(\v2\x11.monofs.SpanEntryR\x05spans\"&\n" +
 	"\x14IngestTracesResponse\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\"\xbd\x03\n" +
@@ -15270,7 +15602,7 @@ const file_api_proto_monofs_proto_rawDesc = "" +
 	"\x16LEDGER_RESULT_KIND_ALL\x10\x01\x12#\n" +
 	"\x1fLEDGER_RESULT_KIND_COMMITS_ONLY\x10\x02\x12)\n" +
 	"%LEDGER_RESULT_KIND_PUSH_OUTCOMES_ONLY\x10\x03\x12*\n" +
-	"&LEDGER_RESULT_KIND_REFRESH_EVENTS_ONLY\x10\x042\x80&\n" +
+	"&LEDGER_RESULT_KIND_REFRESH_EVENTS_ONLY\x10\x042\xdc&\n" +
 	"\fMonoFSRouter\x12I\n" +
 	"\x0eGetClusterInfo\x12\x1a.monofs.ClusterInfoRequest\x1a\x1b.monofs.ClusterInfoResponse\x12@\n" +
 	"\tHeartbeat\x12\x18.monofs.HeartbeatRequest\x1a\x19.monofs.HeartbeatResponse\x12C\n" +
@@ -15301,7 +15633,8 @@ const file_api_proto_monofs_proto_rawDesc = "" +
 	"\x0fStreamQueryLogs\x12\x18.monofs.QueryLogsRequest\x1a\x17.monofs.QueryResultItem0\x01\x12L\n" +
 	"\x12StreamQueryMetrics\x12\x1b.monofs.QueryMetricsRequest\x1a\x17.monofs.QueryResultItem0\x01\x12J\n" +
 	"\x11StreamQueryTraces\x12\x1a.monofs.QueryTracesRequest\x1a\x17.monofs.QueryResultItem0\x01\x12M\n" +
-	"\x12StreamMetricSeries\x12\x1b.monofs.QueryMetricsRequest\x1a\x18.monofs.MetricSeriesItem0\x01\x12@\n" +
+	"\x12StreamMetricSeries\x12\x1b.monofs.QueryMetricsRequest\x1a\x18.monofs.MetricSeriesItem0\x01\x12Z\n" +
+	"\x15QueryServiceDiscovery\x12\x1f.monofs.ServiceDiscoveryRequest\x1a .monofs.ServiceDiscoveryResponse\x12@\n" +
 	"\tQueryLogs\x12\x18.monofs.QueryLogsRequest\x1a\x19.monofs.QueryLogsResponse\x12I\n" +
 	"\fQueryMetrics\x12\x1b.monofs.QueryMetricsRequest\x1a\x1c.monofs.QueryMetricsResponse\x12F\n" +
 	"\vQueryTraces\x12\x1a.monofs.QueryTracesRequest\x1a\x1b.monofs.QueryTracesResponse\x12O\n" +
@@ -15329,7 +15662,7 @@ const file_api_proto_monofs_proto_rawDesc = "" +
 	"\vQueryLedger\x12\x1a.monofs.QueryLedgerRequest\x1a\x1b.monofs.QueryLedgerResponse\x12I\n" +
 	"\x0eGetUpstreamLog\x12\x1a.monofs.UpstreamLogRequest\x1a\x1b.monofs.UpstreamLogResponse\x12L\n" +
 	"\x0fGetUpstreamTags\x12\x1b.monofs.UpstreamTagsRequest\x1a\x1c.monofs.UpstreamTagsResponse\x12O\n" +
-	"\x10GetUpstreamBlame\x12\x1c.monofs.UpstreamBlameRequest\x1a\x1d.monofs.UpstreamBlameResponse2\xd4\x19\n" +
+	"\x10GetUpstreamBlame\x12\x1c.monofs.UpstreamBlameRequest\x1a\x1d.monofs.UpstreamBlameResponse2\xb0\x1a\n" +
 	"\x06MonoFS\x127\n" +
 	"\x06Lookup\x12\x15.monofs.LookupRequest\x1a\x16.monofs.LookupResponse\x12:\n" +
 	"\aGetAttr\x12\x16.monofs.GetAttrRequest\x1a\x17.monofs.GetAttrResponse\x125\n" +
@@ -15362,7 +15695,8 @@ const file_api_proto_monofs_proto_rawDesc = "" +
 	"\x0fStreamQueryLogs\x12\x18.monofs.QueryLogsRequest\x1a\x17.monofs.QueryResultItem0\x01\x12L\n" +
 	"\x12StreamQueryMetrics\x12\x1b.monofs.QueryMetricsRequest\x1a\x17.monofs.QueryResultItem0\x01\x12J\n" +
 	"\x11StreamQueryTraces\x12\x1a.monofs.QueryTracesRequest\x1a\x17.monofs.QueryResultItem0\x01\x12M\n" +
-	"\x12StreamMetricSeries\x12\x1b.monofs.QueryMetricsRequest\x1a\x18.monofs.MetricSeriesItem0\x01\x12@\n" +
+	"\x12StreamMetricSeries\x12\x1b.monofs.QueryMetricsRequest\x1a\x18.monofs.MetricSeriesItem0\x01\x12Z\n" +
+	"\x15QueryServiceDiscovery\x12\x1f.monofs.ServiceDiscoveryRequest\x1a .monofs.ServiceDiscoveryResponse\x12@\n" +
 	"\tQueryLogs\x12\x18.monofs.QueryLogsRequest\x1a\x19.monofs.QueryLogsResponse\x12I\n" +
 	"\fQueryMetrics\x12\x1b.monofs.QueryMetricsRequest\x1a\x1c.monofs.QueryMetricsResponse\x12F\n" +
 	"\vQueryTraces\x12\x1a.monofs.QueryTracesRequest\x1a\x1b.monofs.QueryTracesResponse\x12O\n" +
@@ -15389,7 +15723,7 @@ func file_api_proto_monofs_proto_rawDescGZIP() []byte {
 }
 
 var file_api_proto_monofs_proto_enumTypes = make([]protoimpl.EnumInfo, 13)
-var file_api_proto_monofs_proto_msgTypes = make([]protoimpl.MessageInfo, 204)
+var file_api_proto_monofs_proto_msgTypes = make([]protoimpl.MessageInfo, 207)
 var file_api_proto_monofs_proto_goTypes = []any{
 	(IngestionType)(0),                       // 0: monofs.IngestionType
 	(SourceType)(0),                          // 1: monofs.SourceType
@@ -15562,77 +15896,80 @@ var file_api_proto_monofs_proto_goTypes = []any{
 	(*AggregateTelemetryResponse)(nil),       // 168: monofs.AggregateTelemetryResponse
 	(*QueryResultItem)(nil),                  // 169: monofs.QueryResultItem
 	(*MetricSeriesItem)(nil),                 // 170: monofs.MetricSeriesItem
-	(*LogEntry)(nil),                         // 171: monofs.LogEntry
-	(*IngestLogsRequest)(nil),                // 172: monofs.IngestLogsRequest
-	(*IngestLogsResponse)(nil),               // 173: monofs.IngestLogsResponse
-	(*MetricEntry)(nil),                      // 174: monofs.MetricEntry
-	(*IngestMetricsRequest)(nil),             // 175: monofs.IngestMetricsRequest
-	(*IngestMetricsResponse)(nil),            // 176: monofs.IngestMetricsResponse
-	(*SpanEntry)(nil),                        // 177: monofs.SpanEntry
-	(*IngestTracesRequest)(nil),              // 178: monofs.IngestTracesRequest
-	(*IngestTracesResponse)(nil),             // 179: monofs.IngestTracesResponse
-	(*QueryLedgerRequest)(nil),               // 180: monofs.QueryLedgerRequest
-	(*QueryLedgerResponse)(nil),              // 181: monofs.QueryLedgerResponse
-	(*AppendLedgerEntriesRequest)(nil),       // 182: monofs.AppendLedgerEntriesRequest
-	(*AppendLedgerEntriesResponse)(nil),      // 183: monofs.AppendLedgerEntriesResponse
-	(*LocalCommit)(nil),                      // 184: monofs.LocalCommit
-	(*PushOutcome)(nil),                      // 185: monofs.PushOutcome
-	(*RefreshEvent)(nil),                     // 186: monofs.RefreshEvent
-	(*UpstreamLogRequest)(nil),               // 187: monofs.UpstreamLogRequest
-	(*UpstreamLogEntry)(nil),                 // 188: monofs.UpstreamLogEntry
-	(*UpstreamLogResponse)(nil),              // 189: monofs.UpstreamLogResponse
-	(*UpstreamTagsRequest)(nil),              // 190: monofs.UpstreamTagsRequest
-	(*UpstreamTag)(nil),                      // 191: monofs.UpstreamTag
-	(*UpstreamTagsResponse)(nil),             // 192: monofs.UpstreamTagsResponse
-	(*UpstreamBlameRequest)(nil),             // 193: monofs.UpstreamBlameRequest
-	(*UpstreamBlameLine)(nil),                // 194: monofs.UpstreamBlameLine
-	(*UpstreamBlameResponse)(nil),            // 195: monofs.UpstreamBlameResponse
-	(*QueryDuckDBSQLRequest)(nil),            // 196: monofs.QueryDuckDBSQLRequest
-	(*QueryDuckDBSQLResponse)(nil),           // 197: monofs.QueryDuckDBSQLResponse
-	(*BackendMatcher)(nil),                   // 198: monofs.BackendMatcher
-	(*BackendSelector)(nil),                  // 199: monofs.BackendSelector
-	(*QuerySQLRequest)(nil),                  // 200: monofs.QuerySQLRequest
-	(*QuerySQLResponse)(nil),                 // 201: monofs.QuerySQLResponse
-	(*QueryPartialRequest)(nil),              // 202: monofs.QueryPartialRequest
-	(*QueryPartialResponse)(nil),             // 203: monofs.QueryPartialResponse
-	nil,                                      // 204: monofs.NodeInfo.MetadataEntry
-	nil,                                      // 205: monofs.IngestRequest.IngestionConfigEntry
-	nil,                                      // 206: monofs.IngestRequest.FetchConfigEntry
-	nil,                                      // 207: monofs.FileMetadata.BackendMetadataEntry
-	nil,                                      // 208: monofs.RegisterRepositoryRequest.IngestionConfigEntry
-	nil,                                      // 209: monofs.RegisterRepositoryRequest.FetchConfigEntry
-	nil,                                      // 210: monofs.OnboardingStatusResponse.RepositoriesEntry
-	nil,                                      // 211: monofs.ClusterStatsResponse.FailoversEntry
-	nil,                                      // 212: monofs.MetricSeriesItem.LabelsEntry
-	nil,                                      // 213: monofs.LogEntry.LabelsEntry
-	nil,                                      // 214: monofs.MetricEntry.LabelsEntry
-	nil,                                      // 215: monofs.SpanEntry.AttributesEntry
-	nil,                                      // 216: monofs.BackendMatcher.TagsEntry
+	(*ServiceDiscoveryRequest)(nil),          // 171: monofs.ServiceDiscoveryRequest
+	(*DiscoveredService)(nil),                // 172: monofs.DiscoveredService
+	(*ServiceDiscoveryResponse)(nil),         // 173: monofs.ServiceDiscoveryResponse
+	(*LogEntry)(nil),                         // 174: monofs.LogEntry
+	(*IngestLogsRequest)(nil),                // 175: monofs.IngestLogsRequest
+	(*IngestLogsResponse)(nil),               // 176: monofs.IngestLogsResponse
+	(*MetricEntry)(nil),                      // 177: monofs.MetricEntry
+	(*IngestMetricsRequest)(nil),             // 178: monofs.IngestMetricsRequest
+	(*IngestMetricsResponse)(nil),            // 179: monofs.IngestMetricsResponse
+	(*SpanEntry)(nil),                        // 180: monofs.SpanEntry
+	(*IngestTracesRequest)(nil),              // 181: monofs.IngestTracesRequest
+	(*IngestTracesResponse)(nil),             // 182: monofs.IngestTracesResponse
+	(*QueryLedgerRequest)(nil),               // 183: monofs.QueryLedgerRequest
+	(*QueryLedgerResponse)(nil),              // 184: monofs.QueryLedgerResponse
+	(*AppendLedgerEntriesRequest)(nil),       // 185: monofs.AppendLedgerEntriesRequest
+	(*AppendLedgerEntriesResponse)(nil),      // 186: monofs.AppendLedgerEntriesResponse
+	(*LocalCommit)(nil),                      // 187: monofs.LocalCommit
+	(*PushOutcome)(nil),                      // 188: monofs.PushOutcome
+	(*RefreshEvent)(nil),                     // 189: monofs.RefreshEvent
+	(*UpstreamLogRequest)(nil),               // 190: monofs.UpstreamLogRequest
+	(*UpstreamLogEntry)(nil),                 // 191: monofs.UpstreamLogEntry
+	(*UpstreamLogResponse)(nil),              // 192: monofs.UpstreamLogResponse
+	(*UpstreamTagsRequest)(nil),              // 193: monofs.UpstreamTagsRequest
+	(*UpstreamTag)(nil),                      // 194: monofs.UpstreamTag
+	(*UpstreamTagsResponse)(nil),             // 195: monofs.UpstreamTagsResponse
+	(*UpstreamBlameRequest)(nil),             // 196: monofs.UpstreamBlameRequest
+	(*UpstreamBlameLine)(nil),                // 197: monofs.UpstreamBlameLine
+	(*UpstreamBlameResponse)(nil),            // 198: monofs.UpstreamBlameResponse
+	(*QueryDuckDBSQLRequest)(nil),            // 199: monofs.QueryDuckDBSQLRequest
+	(*QueryDuckDBSQLResponse)(nil),           // 200: monofs.QueryDuckDBSQLResponse
+	(*BackendMatcher)(nil),                   // 201: monofs.BackendMatcher
+	(*BackendSelector)(nil),                  // 202: monofs.BackendSelector
+	(*QuerySQLRequest)(nil),                  // 203: monofs.QuerySQLRequest
+	(*QuerySQLResponse)(nil),                 // 204: monofs.QuerySQLResponse
+	(*QueryPartialRequest)(nil),              // 205: monofs.QueryPartialRequest
+	(*QueryPartialResponse)(nil),             // 206: monofs.QueryPartialResponse
+	nil,                                      // 207: monofs.NodeInfo.MetadataEntry
+	nil,                                      // 208: monofs.IngestRequest.IngestionConfigEntry
+	nil,                                      // 209: monofs.IngestRequest.FetchConfigEntry
+	nil,                                      // 210: monofs.FileMetadata.BackendMetadataEntry
+	nil,                                      // 211: monofs.RegisterRepositoryRequest.IngestionConfigEntry
+	nil,                                      // 212: monofs.RegisterRepositoryRequest.FetchConfigEntry
+	nil,                                      // 213: monofs.OnboardingStatusResponse.RepositoriesEntry
+	nil,                                      // 214: monofs.ClusterStatsResponse.FailoversEntry
+	nil,                                      // 215: monofs.MetricSeriesItem.LabelsEntry
+	nil,                                      // 216: monofs.LogEntry.LabelsEntry
+	nil,                                      // 217: monofs.MetricEntry.LabelsEntry
+	nil,                                      // 218: monofs.SpanEntry.AttributesEntry
+	nil,                                      // 219: monofs.BackendMatcher.TagsEntry
 }
 var file_api_proto_monofs_proto_depIdxs = []int32{
 	15,  // 0: monofs.ClusterInfoResponse.nodes:type_name -> monofs.NodeInfo
-	204, // 1: monofs.NodeInfo.metadata:type_name -> monofs.NodeInfo.MetadataEntry
+	207, // 1: monofs.NodeInfo.metadata:type_name -> monofs.NodeInfo.MetadataEntry
 	20,  // 2: monofs.NodeInfoResponse.kvs:type_name -> monofs.KVSNodeStatus
 	109, // 3: monofs.NodeInfoResponse.log_engine:type_name -> monofs.LogEngineStats
 	0,   // 4: monofs.IngestRequest.ingestion_type:type_name -> monofs.IngestionType
 	1,   // 5: monofs.IngestRequest.fetch_type:type_name -> monofs.SourceType
-	205, // 6: monofs.IngestRequest.ingestion_config:type_name -> monofs.IngestRequest.IngestionConfigEntry
-	206, // 7: monofs.IngestRequest.fetch_config:type_name -> monofs.IngestRequest.FetchConfigEntry
+	208, // 6: monofs.IngestRequest.ingestion_config:type_name -> monofs.IngestRequest.IngestionConfigEntry
+	209, // 7: monofs.IngestRequest.fetch_config:type_name -> monofs.IngestRequest.FetchConfigEntry
 	12,  // 8: monofs.IngestProgress.stage:type_name -> monofs.IngestProgress.Stage
 	0,   // 9: monofs.FileMetadata.source_type:type_name -> monofs.IngestionType
 	1,   // 10: monofs.FileMetadata.fetch_type:type_name -> monofs.SourceType
-	207, // 11: monofs.FileMetadata.backend_metadata:type_name -> monofs.FileMetadata.BackendMetadataEntry
+	210, // 11: monofs.FileMetadata.backend_metadata:type_name -> monofs.FileMetadata.BackendMetadataEntry
 	37,  // 12: monofs.IngestFileRequest.metadata:type_name -> monofs.FileMetadata
 	37,  // 13: monofs.IngestFileBatchRequest.files:type_name -> monofs.FileMetadata
 	37,  // 14: monofs.IngestReplicaBatchRequest.files:type_name -> monofs.FileMetadata
 	0,   // 15: monofs.RegisterRepositoryRequest.ingestion_type:type_name -> monofs.IngestionType
 	1,   // 16: monofs.RegisterRepositoryRequest.fetch_type:type_name -> monofs.SourceType
-	208, // 17: monofs.RegisterRepositoryRequest.ingestion_config:type_name -> monofs.RegisterRepositoryRequest.IngestionConfigEntry
-	209, // 18: monofs.RegisterRepositoryRequest.fetch_config:type_name -> monofs.RegisterRepositoryRequest.FetchConfigEntry
+	211, // 17: monofs.RegisterRepositoryRequest.ingestion_config:type_name -> monofs.RegisterRepositoryRequest.IngestionConfigEntry
+	212, // 18: monofs.RegisterRepositoryRequest.fetch_config:type_name -> monofs.RegisterRepositoryRequest.FetchConfigEntry
 	117, // 19: monofs.SyncMetadataFromNodeRequest.files:type_name -> monofs.FileInfo
 	54,  // 20: monofs.ListRepositoriesResponse.repositories:type_name -> monofs.RepositoryRecord
 	59,  // 21: monofs.ListGuardianPartitionsResponse.partitions:type_name -> monofs.GuardianPartitionRecord
-	210, // 22: monofs.OnboardingStatusResponse.repositories:type_name -> monofs.OnboardingStatusResponse.RepositoriesEntry
+	213, // 22: monofs.OnboardingStatusResponse.repositories:type_name -> monofs.OnboardingStatusResponse.RepositoriesEntry
 	3,   // 23: monofs.PushWorkspaceCommitsRequest.source_push_mode:type_name -> monofs.SourcePushMode
 	75,  // 24: monofs.RefreshWorkspaceRequest.repositories:type_name -> monofs.WorkspaceRepositoryRef
 	6,   // 25: monofs.WorkspaceSyncRepositoryResult.status:type_name -> monofs.WorkspaceSyncRepositoryStatus
@@ -15649,7 +15986,7 @@ var file_api_proto_monofs_proto_depIdxs = []int32{
 	93,  // 36: monofs.RegisterClientRequest.guardian_config:type_name -> monofs.GuardianConfig
 	101, // 37: monofs.ListClientsResponse.clients:type_name -> monofs.ClientInfo
 	7,   // 38: monofs.ClientInfo.state:type_name -> monofs.ClientState
-	211, // 39: monofs.ClusterStatsResponse.failovers:type_name -> monofs.ClusterStatsResponse.FailoversEntry
+	214, // 39: monofs.ClusterStatsResponse.failovers:type_name -> monofs.ClusterStatsResponse.FailoversEntry
 	108, // 40: monofs.NodeStatsResponse.nodes:type_name -> monofs.NodeStatInfo
 	20,  // 41: monofs.NodeStatInfo.kvs:type_name -> monofs.KVSNodeStatus
 	109, // 42: monofs.NodeStatInfo.log_engine:type_name -> monofs.LogEngineStats
@@ -15676,229 +16013,234 @@ var file_api_proto_monofs_proto_depIdxs = []int32{
 	10,  // 63: monofs.AggregateSpec.op:type_name -> monofs.AggregateOp
 	161, // 64: monofs.AggregateTelemetryRequest.label_matchers:type_name -> monofs.MetricLabelMatcher
 	166, // 65: monofs.AggregateTelemetryRequest.aggregates:type_name -> monofs.AggregateSpec
-	212, // 66: monofs.MetricSeriesItem.labels:type_name -> monofs.MetricSeriesItem.LabelsEntry
-	213, // 67: monofs.LogEntry.labels:type_name -> monofs.LogEntry.LabelsEntry
-	171, // 68: monofs.IngestLogsRequest.logs:type_name -> monofs.LogEntry
-	214, // 69: monofs.MetricEntry.labels:type_name -> monofs.MetricEntry.LabelsEntry
-	174, // 70: monofs.IngestMetricsRequest.metrics:type_name -> monofs.MetricEntry
-	215, // 71: monofs.SpanEntry.attributes:type_name -> monofs.SpanEntry.AttributesEntry
-	177, // 72: monofs.IngestTracesRequest.spans:type_name -> monofs.SpanEntry
-	11,  // 73: monofs.QueryLedgerRequest.result_kind:type_name -> monofs.LedgerResultKind
-	184, // 74: monofs.QueryLedgerResponse.commits:type_name -> monofs.LocalCommit
-	185, // 75: monofs.QueryLedgerResponse.push_outcomes:type_name -> monofs.PushOutcome
-	186, // 76: monofs.QueryLedgerResponse.refresh_events:type_name -> monofs.RefreshEvent
-	184, // 77: monofs.AppendLedgerEntriesRequest.commits:type_name -> monofs.LocalCommit
-	185, // 78: monofs.AppendLedgerEntriesRequest.push_outcomes:type_name -> monofs.PushOutcome
-	186, // 79: monofs.AppendLedgerEntriesRequest.refresh_events:type_name -> monofs.RefreshEvent
-	188, // 80: monofs.UpstreamLogResponse.entries:type_name -> monofs.UpstreamLogEntry
-	191, // 81: monofs.UpstreamTagsResponse.tags:type_name -> monofs.UpstreamTag
-	194, // 82: monofs.UpstreamBlameResponse.lines:type_name -> monofs.UpstreamBlameLine
-	216, // 83: monofs.BackendMatcher.tags:type_name -> monofs.BackendMatcher.TagsEntry
-	198, // 84: monofs.BackendSelector.include:type_name -> monofs.BackendMatcher
-	198, // 85: monofs.BackendSelector.exclude:type_name -> monofs.BackendMatcher
-	198, // 86: monofs.BackendSelector.treat_as_replica:type_name -> monofs.BackendMatcher
-	199, // 87: monofs.QuerySQLRequest.backends:type_name -> monofs.BackendSelector
-	13,  // 88: monofs.MonoFSRouter.GetClusterInfo:input_type -> monofs.ClusterInfoRequest
-	16,  // 89: monofs.MonoFSRouter.Heartbeat:input_type -> monofs.HeartbeatRequest
-	35,  // 90: monofs.MonoFSRouter.IngestRepository:input_type -> monofs.IngestRequest
-	65,  // 91: monofs.MonoFSRouter.NotifyRepositoryIngested:input_type -> monofs.NotifyRepositoryIngestedRequest
-	67,  // 92: monofs.MonoFSRouter.DeleteRepository:input_type -> monofs.DeleteRepositoryRequest
-	69,  // 93: monofs.MonoFSRouter.GetNodeForFile:input_type -> monofs.GetNodeForFileRequest
-	92,  // 94: monofs.MonoFSRouter.RegisterClient:input_type -> monofs.RegisterClientRequest
-	95,  // 95: monofs.MonoFSRouter.UnregisterClient:input_type -> monofs.UnregisterClientRequest
-	97,  // 96: monofs.MonoFSRouter.ClientHeartbeat:input_type -> monofs.ClientHeartbeatRequest
-	99,  // 97: monofs.MonoFSRouter.ListClients:input_type -> monofs.ListClientsRequest
-	102, // 98: monofs.MonoFSRouter.RequestFailover:input_type -> monofs.FailoverRequest
-	115, // 99: monofs.MonoFSRouter.GetNodeFiles:input_type -> monofs.GetNodeFilesRequest
-	104, // 100: monofs.MonoFSRouter.GetClusterStats:input_type -> monofs.ClusterStatsRequest
-	106, // 101: monofs.MonoFSRouter.GetNodeStats:input_type -> monofs.NodeStatsRequest
-	111, // 102: monofs.MonoFSRouter.DrainCluster:input_type -> monofs.DrainClusterRequest
-	113, // 103: monofs.MonoFSRouter.UndrainCluster:input_type -> monofs.UndrainClusterRequest
-	133, // 104: monofs.MonoFSRouter.DeleteGuardianFile:input_type -> monofs.DeleteGuardianFileRequest
-	135, // 105: monofs.MonoFSRouter.DeleteGuardianDirectory:input_type -> monofs.DeleteGuardianDirectoryRequest
-	140, // 106: monofs.MonoFSRouter.InjectGuardianPartition:input_type -> monofs.InjectGuardianPartitionRequest
-	146, // 107: monofs.MonoFSRouter.UpsertGuardianPaths:input_type -> monofs.UpsertGuardianPathsRequest
-	147, // 108: monofs.MonoFSRouter.UpsertGuardianPathsStream:input_type -> monofs.GuardianPathWriteChunk
-	149, // 109: monofs.MonoFSRouter.DeleteGuardianPaths:input_type -> monofs.DeleteGuardianPathsRequest
-	151, // 110: monofs.MonoFSRouter.ListGuardianVersions:input_type -> monofs.ListGuardianVersionsRequest
-	153, // 111: monofs.MonoFSRouter.GetGuardianVersion:input_type -> monofs.GetGuardianVersionRequest
-	155, // 112: monofs.MonoFSRouter.ReadGuardianPath:input_type -> monofs.ReadGuardianPathRequest
-	157, // 113: monofs.MonoFSRouter.SubscribeGuardianChanges:input_type -> monofs.SubscribeGuardianChangesRequest
-	159, // 114: monofs.MonoFSRouter.StreamQueryLogs:input_type -> monofs.QueryLogsRequest
-	162, // 115: monofs.MonoFSRouter.StreamQueryMetrics:input_type -> monofs.QueryMetricsRequest
-	164, // 116: monofs.MonoFSRouter.StreamQueryTraces:input_type -> monofs.QueryTracesRequest
-	162, // 117: monofs.MonoFSRouter.StreamMetricSeries:input_type -> monofs.QueryMetricsRequest
-	159, // 118: monofs.MonoFSRouter.QueryLogs:input_type -> monofs.QueryLogsRequest
-	162, // 119: monofs.MonoFSRouter.QueryMetrics:input_type -> monofs.QueryMetricsRequest
-	164, // 120: monofs.MonoFSRouter.QueryTraces:input_type -> monofs.QueryTracesRequest
-	196, // 121: monofs.MonoFSRouter.QueryDuckDBSQL:input_type -> monofs.QueryDuckDBSQLRequest
-	200, // 122: monofs.MonoFSRouter.QuerySQL:input_type -> monofs.QuerySQLRequest
-	167, // 123: monofs.MonoFSRouter.AggregateTelemetry:input_type -> monofs.AggregateTelemetryRequest
-	172, // 124: monofs.MonoFSRouter.IngestLogs:input_type -> monofs.IngestLogsRequest
-	175, // 125: monofs.MonoFSRouter.IngestMetrics:input_type -> monofs.IngestMetricsRequest
-	178, // 126: monofs.MonoFSRouter.IngestTraces:input_type -> monofs.IngestTracesRequest
-	120, // 127: monofs.MonoFSRouter.AddWhitelistedClient:input_type -> monofs.AddWhitelistedClientRequest
-	122, // 128: monofs.MonoFSRouter.RemoveWhitelistedClient:input_type -> monofs.RemoveWhitelistedClientRequest
-	124, // 129: monofs.MonoFSRouter.ListWhitelistedClients:input_type -> monofs.ListWhitelistedClientsRequest
-	127, // 130: monofs.MonoFSRouter.SetWhitelistEnabled:input_type -> monofs.SetWhitelistEnabledRequest
-	129, // 131: monofs.MonoFSRouter.GetWhitelistStatus:input_type -> monofs.GetWhitelistStatusRequest
-	137, // 132: monofs.MonoFSRouter.SubscribeToChanges:input_type -> monofs.SubscribeChangesRequest
-	76,  // 133: monofs.MonoFSRouter.UploadWorkspaceBundle:input_type -> monofs.WorkspaceBundleChunk
-	76,  // 134: monofs.MonoFSRouter.UploadWorkspaceCommitBundle:input_type -> monofs.WorkspaceBundleChunk
-	78,  // 135: monofs.MonoFSRouter.PublishWorkspace:input_type -> monofs.PublishWorkspaceRequest
-	79,  // 136: monofs.MonoFSRouter.PushWorkspaceCommits:input_type -> monofs.PushWorkspaceCommitsRequest
-	80,  // 137: monofs.MonoFSRouter.RefreshWorkspace:input_type -> monofs.RefreshWorkspaceRequest
-	85,  // 138: monofs.MonoFSRouter.GetWorkspaceSyncJob:input_type -> monofs.GetWorkspaceSyncJobRequest
-	86,  // 139: monofs.MonoFSRouter.ListWorkspaceSyncJobs:input_type -> monofs.ListWorkspaceSyncJobsRequest
-	88,  // 140: monofs.MonoFSRouter.CancelWorkspaceSyncJob:input_type -> monofs.CancelWorkspaceSyncJobRequest
-	180, // 141: monofs.MonoFSRouter.QueryLedger:input_type -> monofs.QueryLedgerRequest
-	187, // 142: monofs.MonoFSRouter.GetUpstreamLog:input_type -> monofs.UpstreamLogRequest
-	190, // 143: monofs.MonoFSRouter.GetUpstreamTags:input_type -> monofs.UpstreamTagsRequest
-	193, // 144: monofs.MonoFSRouter.GetUpstreamBlame:input_type -> monofs.UpstreamBlameRequest
-	21,  // 145: monofs.MonoFS.Lookup:input_type -> monofs.LookupRequest
-	23,  // 146: monofs.MonoFS.GetAttr:input_type -> monofs.GetAttrRequest
-	25,  // 147: monofs.MonoFS.ReadDir:input_type -> monofs.ReadDirRequest
-	27,  // 148: monofs.MonoFS.Read:input_type -> monofs.ReadRequest
-	29,  // 149: monofs.MonoFS.Create:input_type -> monofs.CreateRequest
-	31,  // 150: monofs.MonoFS.Write:input_type -> monofs.WriteRequest
-	33,  // 151: monofs.MonoFS.Authenticate:input_type -> monofs.AuthRequest
-	18,  // 152: monofs.MonoFS.GetNodeInfo:input_type -> monofs.NodeInfoRequest
-	38,  // 153: monofs.MonoFS.IngestFile:input_type -> monofs.IngestFileRequest
-	40,  // 154: monofs.MonoFS.IngestFileBatch:input_type -> monofs.IngestFileBatchRequest
-	42,  // 155: monofs.MonoFS.IngestReplicaBatch:input_type -> monofs.IngestReplicaBatchRequest
-	44,  // 156: monofs.MonoFS.RegisterRepository:input_type -> monofs.RegisterRepositoryRequest
-	46,  // 157: monofs.MonoFS.StreamRepositoryFiles:input_type -> monofs.GetRepositoryFilesRequest
-	46,  // 158: monofs.MonoFS.GetRepositoryFiles:input_type -> monofs.GetRepositoryFilesRequest
-	49,  // 159: monofs.MonoFS.SyncMetadataFromNode:input_type -> monofs.SyncMetadataFromNodeRequest
-	51,  // 160: monofs.MonoFS.ClearFailoverCache:input_type -> monofs.ClearFailoverCacheRequest
-	53,  // 161: monofs.MonoFS.ListRepositories:input_type -> monofs.ListRepositoriesRequest
-	56,  // 162: monofs.MonoFS.GetRepositoryInfo:input_type -> monofs.GetRepositoryInfoRequest
-	58,  // 163: monofs.MonoFS.ListGuardianPartitions:input_type -> monofs.ListGuardianPartitionsRequest
-	61,  // 164: monofs.MonoFS.GetOnboardingStatus:input_type -> monofs.OnboardingStatusRequest
-	63,  // 165: monofs.MonoFS.MarkRepositoryOnboarded:input_type -> monofs.MarkRepositoryOnboardedRequest
-	71,  // 166: monofs.MonoFS.DeleteFile:input_type -> monofs.DeleteFileRequest
-	90,  // 167: monofs.MonoFS.DeleteRepository:input_type -> monofs.DeleteRepositoryOnNodeRequest
-	131, // 168: monofs.MonoFS.DeleteDirectoryRecursive:input_type -> monofs.DeleteDirectoryRecursiveRequest
-	73,  // 169: monofs.MonoFS.BuildDirectoryIndexes:input_type -> monofs.BuildDirectoryIndexesRequest
-	118, // 170: monofs.MonoFS.GetPredictorStats:input_type -> monofs.PredictorStatsRequest
-	159, // 171: monofs.MonoFS.StreamQueryLogs:input_type -> monofs.QueryLogsRequest
-	162, // 172: monofs.MonoFS.StreamQueryMetrics:input_type -> monofs.QueryMetricsRequest
-	164, // 173: monofs.MonoFS.StreamQueryTraces:input_type -> monofs.QueryTracesRequest
-	162, // 174: monofs.MonoFS.StreamMetricSeries:input_type -> monofs.QueryMetricsRequest
-	159, // 175: monofs.MonoFS.QueryLogs:input_type -> monofs.QueryLogsRequest
-	162, // 176: monofs.MonoFS.QueryMetrics:input_type -> monofs.QueryMetricsRequest
-	164, // 177: monofs.MonoFS.QueryTraces:input_type -> monofs.QueryTracesRequest
-	196, // 178: monofs.MonoFS.QueryDuckDBSQL:input_type -> monofs.QueryDuckDBSQLRequest
-	202, // 179: monofs.MonoFS.QueryPartial:input_type -> monofs.QueryPartialRequest
-	167, // 180: monofs.MonoFS.AggregateTelemetry:input_type -> monofs.AggregateTelemetryRequest
-	172, // 181: monofs.MonoFS.IngestLogs:input_type -> monofs.IngestLogsRequest
-	175, // 182: monofs.MonoFS.IngestMetrics:input_type -> monofs.IngestMetricsRequest
-	178, // 183: monofs.MonoFS.IngestTraces:input_type -> monofs.IngestTracesRequest
-	182, // 184: monofs.MonoFS.AppendLedgerEntries:input_type -> monofs.AppendLedgerEntriesRequest
-	180, // 185: monofs.MonoFS.QueryLedger:input_type -> monofs.QueryLedgerRequest
-	14,  // 186: monofs.MonoFSRouter.GetClusterInfo:output_type -> monofs.ClusterInfoResponse
-	17,  // 187: monofs.MonoFSRouter.Heartbeat:output_type -> monofs.HeartbeatResponse
-	36,  // 188: monofs.MonoFSRouter.IngestRepository:output_type -> monofs.IngestProgress
-	66,  // 189: monofs.MonoFSRouter.NotifyRepositoryIngested:output_type -> monofs.NotifyRepositoryIngestedResponse
-	68,  // 190: monofs.MonoFSRouter.DeleteRepository:output_type -> monofs.DeleteRepositoryResponse
-	70,  // 191: monofs.MonoFSRouter.GetNodeForFile:output_type -> monofs.GetNodeForFileResponse
-	94,  // 192: monofs.MonoFSRouter.RegisterClient:output_type -> monofs.RegisterClientResponse
-	96,  // 193: monofs.MonoFSRouter.UnregisterClient:output_type -> monofs.UnregisterClientResponse
-	98,  // 194: monofs.MonoFSRouter.ClientHeartbeat:output_type -> monofs.ClientHeartbeatResponse
-	100, // 195: monofs.MonoFSRouter.ListClients:output_type -> monofs.ListClientsResponse
-	103, // 196: monofs.MonoFSRouter.RequestFailover:output_type -> monofs.FailoverResponse
-	116, // 197: monofs.MonoFSRouter.GetNodeFiles:output_type -> monofs.GetNodeFilesResponse
-	105, // 198: monofs.MonoFSRouter.GetClusterStats:output_type -> monofs.ClusterStatsResponse
-	107, // 199: monofs.MonoFSRouter.GetNodeStats:output_type -> monofs.NodeStatsResponse
-	112, // 200: monofs.MonoFSRouter.DrainCluster:output_type -> monofs.DrainClusterResponse
-	114, // 201: monofs.MonoFSRouter.UndrainCluster:output_type -> monofs.UndrainClusterResponse
-	134, // 202: monofs.MonoFSRouter.DeleteGuardianFile:output_type -> monofs.DeleteGuardianFileResponse
-	136, // 203: monofs.MonoFSRouter.DeleteGuardianDirectory:output_type -> monofs.DeleteGuardianDirectoryResponse
-	141, // 204: monofs.MonoFSRouter.InjectGuardianPartition:output_type -> monofs.InjectGuardianPartitionResponse
-	148, // 205: monofs.MonoFSRouter.UpsertGuardianPaths:output_type -> monofs.UpsertGuardianPathsResponse
-	148, // 206: monofs.MonoFSRouter.UpsertGuardianPathsStream:output_type -> monofs.UpsertGuardianPathsResponse
-	150, // 207: monofs.MonoFSRouter.DeleteGuardianPaths:output_type -> monofs.DeleteGuardianPathsResponse
-	152, // 208: monofs.MonoFSRouter.ListGuardianVersions:output_type -> monofs.ListGuardianVersionsResponse
-	154, // 209: monofs.MonoFSRouter.GetGuardianVersion:output_type -> monofs.GetGuardianVersionResponse
-	156, // 210: monofs.MonoFSRouter.ReadGuardianPath:output_type -> monofs.ReadGuardianPathResponse
-	158, // 211: monofs.MonoFSRouter.SubscribeGuardianChanges:output_type -> monofs.GuardianChangeEvent
-	169, // 212: monofs.MonoFSRouter.StreamQueryLogs:output_type -> monofs.QueryResultItem
-	169, // 213: monofs.MonoFSRouter.StreamQueryMetrics:output_type -> monofs.QueryResultItem
-	169, // 214: monofs.MonoFSRouter.StreamQueryTraces:output_type -> monofs.QueryResultItem
-	170, // 215: monofs.MonoFSRouter.StreamMetricSeries:output_type -> monofs.MetricSeriesItem
-	160, // 216: monofs.MonoFSRouter.QueryLogs:output_type -> monofs.QueryLogsResponse
-	163, // 217: monofs.MonoFSRouter.QueryMetrics:output_type -> monofs.QueryMetricsResponse
-	165, // 218: monofs.MonoFSRouter.QueryTraces:output_type -> monofs.QueryTracesResponse
-	197, // 219: monofs.MonoFSRouter.QueryDuckDBSQL:output_type -> monofs.QueryDuckDBSQLResponse
-	201, // 220: monofs.MonoFSRouter.QuerySQL:output_type -> monofs.QuerySQLResponse
-	168, // 221: monofs.MonoFSRouter.AggregateTelemetry:output_type -> monofs.AggregateTelemetryResponse
-	173, // 222: monofs.MonoFSRouter.IngestLogs:output_type -> monofs.IngestLogsResponse
-	176, // 223: monofs.MonoFSRouter.IngestMetrics:output_type -> monofs.IngestMetricsResponse
-	179, // 224: monofs.MonoFSRouter.IngestTraces:output_type -> monofs.IngestTracesResponse
-	121, // 225: monofs.MonoFSRouter.AddWhitelistedClient:output_type -> monofs.AddWhitelistedClientResponse
-	123, // 226: monofs.MonoFSRouter.RemoveWhitelistedClient:output_type -> monofs.RemoveWhitelistedClientResponse
-	125, // 227: monofs.MonoFSRouter.ListWhitelistedClients:output_type -> monofs.ListWhitelistedClientsResponse
-	128, // 228: monofs.MonoFSRouter.SetWhitelistEnabled:output_type -> monofs.SetWhitelistEnabledResponse
-	130, // 229: monofs.MonoFSRouter.GetWhitelistStatus:output_type -> monofs.GetWhitelistStatusResponse
-	138, // 230: monofs.MonoFSRouter.SubscribeToChanges:output_type -> monofs.ChangeEvent
-	77,  // 231: monofs.MonoFSRouter.UploadWorkspaceBundle:output_type -> monofs.UploadWorkspaceBundleResponse
-	77,  // 232: monofs.MonoFSRouter.UploadWorkspaceCommitBundle:output_type -> monofs.UploadWorkspaceBundleResponse
-	84,  // 233: monofs.MonoFSRouter.PublishWorkspace:output_type -> monofs.WorkspaceSyncEvent
-	84,  // 234: monofs.MonoFSRouter.PushWorkspaceCommits:output_type -> monofs.WorkspaceSyncEvent
-	84,  // 235: monofs.MonoFSRouter.RefreshWorkspace:output_type -> monofs.WorkspaceSyncEvent
-	83,  // 236: monofs.MonoFSRouter.GetWorkspaceSyncJob:output_type -> monofs.WorkspaceSyncJob
-	87,  // 237: monofs.MonoFSRouter.ListWorkspaceSyncJobs:output_type -> monofs.ListWorkspaceSyncJobsResponse
-	89,  // 238: monofs.MonoFSRouter.CancelWorkspaceSyncJob:output_type -> monofs.CancelWorkspaceSyncJobResponse
-	181, // 239: monofs.MonoFSRouter.QueryLedger:output_type -> monofs.QueryLedgerResponse
-	189, // 240: monofs.MonoFSRouter.GetUpstreamLog:output_type -> monofs.UpstreamLogResponse
-	192, // 241: monofs.MonoFSRouter.GetUpstreamTags:output_type -> monofs.UpstreamTagsResponse
-	195, // 242: monofs.MonoFSRouter.GetUpstreamBlame:output_type -> monofs.UpstreamBlameResponse
-	22,  // 243: monofs.MonoFS.Lookup:output_type -> monofs.LookupResponse
-	24,  // 244: monofs.MonoFS.GetAttr:output_type -> monofs.GetAttrResponse
-	26,  // 245: monofs.MonoFS.ReadDir:output_type -> monofs.DirEntry
-	28,  // 246: monofs.MonoFS.Read:output_type -> monofs.DataChunk
-	30,  // 247: monofs.MonoFS.Create:output_type -> monofs.CreateResponse
-	32,  // 248: monofs.MonoFS.Write:output_type -> monofs.WriteResponse
-	34,  // 249: monofs.MonoFS.Authenticate:output_type -> monofs.AuthResponse
-	19,  // 250: monofs.MonoFS.GetNodeInfo:output_type -> monofs.NodeInfoResponse
-	39,  // 251: monofs.MonoFS.IngestFile:output_type -> monofs.IngestFileResponse
-	41,  // 252: monofs.MonoFS.IngestFileBatch:output_type -> monofs.IngestFileBatchResponse
-	43,  // 253: monofs.MonoFS.IngestReplicaBatch:output_type -> monofs.IngestReplicaBatchResponse
-	45,  // 254: monofs.MonoFS.RegisterRepository:output_type -> monofs.RegisterRepositoryResponse
-	48,  // 255: monofs.MonoFS.StreamRepositoryFiles:output_type -> monofs.RepositoryFileItem
-	47,  // 256: monofs.MonoFS.GetRepositoryFiles:output_type -> monofs.GetRepositoryFilesResponse
-	50,  // 257: monofs.MonoFS.SyncMetadataFromNode:output_type -> monofs.SyncMetadataFromNodeResponse
-	52,  // 258: monofs.MonoFS.ClearFailoverCache:output_type -> monofs.ClearFailoverCacheResponse
-	55,  // 259: monofs.MonoFS.ListRepositories:output_type -> monofs.ListRepositoriesResponse
-	57,  // 260: monofs.MonoFS.GetRepositoryInfo:output_type -> monofs.GetRepositoryInfoResponse
-	60,  // 261: monofs.MonoFS.ListGuardianPartitions:output_type -> monofs.ListGuardianPartitionsResponse
-	62,  // 262: monofs.MonoFS.GetOnboardingStatus:output_type -> monofs.OnboardingStatusResponse
-	64,  // 263: monofs.MonoFS.MarkRepositoryOnboarded:output_type -> monofs.MarkRepositoryOnboardedResponse
-	72,  // 264: monofs.MonoFS.DeleteFile:output_type -> monofs.DeleteFileResponse
-	91,  // 265: monofs.MonoFS.DeleteRepository:output_type -> monofs.DeleteRepositoryOnNodeResponse
-	132, // 266: monofs.MonoFS.DeleteDirectoryRecursive:output_type -> monofs.DeleteDirectoryRecursiveResponse
-	74,  // 267: monofs.MonoFS.BuildDirectoryIndexes:output_type -> monofs.BuildDirectoryIndexesResponse
-	119, // 268: monofs.MonoFS.GetPredictorStats:output_type -> monofs.PredictorStatsResponse
-	169, // 269: monofs.MonoFS.StreamQueryLogs:output_type -> monofs.QueryResultItem
-	169, // 270: monofs.MonoFS.StreamQueryMetrics:output_type -> monofs.QueryResultItem
-	169, // 271: monofs.MonoFS.StreamQueryTraces:output_type -> monofs.QueryResultItem
-	170, // 272: monofs.MonoFS.StreamMetricSeries:output_type -> monofs.MetricSeriesItem
-	160, // 273: monofs.MonoFS.QueryLogs:output_type -> monofs.QueryLogsResponse
-	163, // 274: monofs.MonoFS.QueryMetrics:output_type -> monofs.QueryMetricsResponse
-	165, // 275: monofs.MonoFS.QueryTraces:output_type -> monofs.QueryTracesResponse
-	197, // 276: monofs.MonoFS.QueryDuckDBSQL:output_type -> monofs.QueryDuckDBSQLResponse
-	203, // 277: monofs.MonoFS.QueryPartial:output_type -> monofs.QueryPartialResponse
-	168, // 278: monofs.MonoFS.AggregateTelemetry:output_type -> monofs.AggregateTelemetryResponse
-	173, // 279: monofs.MonoFS.IngestLogs:output_type -> monofs.IngestLogsResponse
-	176, // 280: monofs.MonoFS.IngestMetrics:output_type -> monofs.IngestMetricsResponse
-	179, // 281: monofs.MonoFS.IngestTraces:output_type -> monofs.IngestTracesResponse
-	183, // 282: monofs.MonoFS.AppendLedgerEntries:output_type -> monofs.AppendLedgerEntriesResponse
-	181, // 283: monofs.MonoFS.QueryLedger:output_type -> monofs.QueryLedgerResponse
-	186, // [186:284] is the sub-list for method output_type
-	88,  // [88:186] is the sub-list for method input_type
-	88,  // [88:88] is the sub-list for extension type_name
-	88,  // [88:88] is the sub-list for extension extendee
-	0,   // [0:88] is the sub-list for field type_name
+	215, // 66: monofs.MetricSeriesItem.labels:type_name -> monofs.MetricSeriesItem.LabelsEntry
+	172, // 67: monofs.ServiceDiscoveryResponse.services:type_name -> monofs.DiscoveredService
+	216, // 68: monofs.LogEntry.labels:type_name -> monofs.LogEntry.LabelsEntry
+	174, // 69: monofs.IngestLogsRequest.logs:type_name -> monofs.LogEntry
+	217, // 70: monofs.MetricEntry.labels:type_name -> monofs.MetricEntry.LabelsEntry
+	177, // 71: monofs.IngestMetricsRequest.metrics:type_name -> monofs.MetricEntry
+	218, // 72: monofs.SpanEntry.attributes:type_name -> monofs.SpanEntry.AttributesEntry
+	180, // 73: monofs.IngestTracesRequest.spans:type_name -> monofs.SpanEntry
+	11,  // 74: monofs.QueryLedgerRequest.result_kind:type_name -> monofs.LedgerResultKind
+	187, // 75: monofs.QueryLedgerResponse.commits:type_name -> monofs.LocalCommit
+	188, // 76: monofs.QueryLedgerResponse.push_outcomes:type_name -> monofs.PushOutcome
+	189, // 77: monofs.QueryLedgerResponse.refresh_events:type_name -> monofs.RefreshEvent
+	187, // 78: monofs.AppendLedgerEntriesRequest.commits:type_name -> monofs.LocalCommit
+	188, // 79: monofs.AppendLedgerEntriesRequest.push_outcomes:type_name -> monofs.PushOutcome
+	189, // 80: monofs.AppendLedgerEntriesRequest.refresh_events:type_name -> monofs.RefreshEvent
+	191, // 81: monofs.UpstreamLogResponse.entries:type_name -> monofs.UpstreamLogEntry
+	194, // 82: monofs.UpstreamTagsResponse.tags:type_name -> monofs.UpstreamTag
+	197, // 83: monofs.UpstreamBlameResponse.lines:type_name -> monofs.UpstreamBlameLine
+	219, // 84: monofs.BackendMatcher.tags:type_name -> monofs.BackendMatcher.TagsEntry
+	201, // 85: monofs.BackendSelector.include:type_name -> monofs.BackendMatcher
+	201, // 86: monofs.BackendSelector.exclude:type_name -> monofs.BackendMatcher
+	201, // 87: monofs.BackendSelector.treat_as_replica:type_name -> monofs.BackendMatcher
+	202, // 88: monofs.QuerySQLRequest.backends:type_name -> monofs.BackendSelector
+	13,  // 89: monofs.MonoFSRouter.GetClusterInfo:input_type -> monofs.ClusterInfoRequest
+	16,  // 90: monofs.MonoFSRouter.Heartbeat:input_type -> monofs.HeartbeatRequest
+	35,  // 91: monofs.MonoFSRouter.IngestRepository:input_type -> monofs.IngestRequest
+	65,  // 92: monofs.MonoFSRouter.NotifyRepositoryIngested:input_type -> monofs.NotifyRepositoryIngestedRequest
+	67,  // 93: monofs.MonoFSRouter.DeleteRepository:input_type -> monofs.DeleteRepositoryRequest
+	69,  // 94: monofs.MonoFSRouter.GetNodeForFile:input_type -> monofs.GetNodeForFileRequest
+	92,  // 95: monofs.MonoFSRouter.RegisterClient:input_type -> monofs.RegisterClientRequest
+	95,  // 96: monofs.MonoFSRouter.UnregisterClient:input_type -> monofs.UnregisterClientRequest
+	97,  // 97: monofs.MonoFSRouter.ClientHeartbeat:input_type -> monofs.ClientHeartbeatRequest
+	99,  // 98: monofs.MonoFSRouter.ListClients:input_type -> monofs.ListClientsRequest
+	102, // 99: monofs.MonoFSRouter.RequestFailover:input_type -> monofs.FailoverRequest
+	115, // 100: monofs.MonoFSRouter.GetNodeFiles:input_type -> monofs.GetNodeFilesRequest
+	104, // 101: monofs.MonoFSRouter.GetClusterStats:input_type -> monofs.ClusterStatsRequest
+	106, // 102: monofs.MonoFSRouter.GetNodeStats:input_type -> monofs.NodeStatsRequest
+	111, // 103: monofs.MonoFSRouter.DrainCluster:input_type -> monofs.DrainClusterRequest
+	113, // 104: monofs.MonoFSRouter.UndrainCluster:input_type -> monofs.UndrainClusterRequest
+	133, // 105: monofs.MonoFSRouter.DeleteGuardianFile:input_type -> monofs.DeleteGuardianFileRequest
+	135, // 106: monofs.MonoFSRouter.DeleteGuardianDirectory:input_type -> monofs.DeleteGuardianDirectoryRequest
+	140, // 107: monofs.MonoFSRouter.InjectGuardianPartition:input_type -> monofs.InjectGuardianPartitionRequest
+	146, // 108: monofs.MonoFSRouter.UpsertGuardianPaths:input_type -> monofs.UpsertGuardianPathsRequest
+	147, // 109: monofs.MonoFSRouter.UpsertGuardianPathsStream:input_type -> monofs.GuardianPathWriteChunk
+	149, // 110: monofs.MonoFSRouter.DeleteGuardianPaths:input_type -> monofs.DeleteGuardianPathsRequest
+	151, // 111: monofs.MonoFSRouter.ListGuardianVersions:input_type -> monofs.ListGuardianVersionsRequest
+	153, // 112: monofs.MonoFSRouter.GetGuardianVersion:input_type -> monofs.GetGuardianVersionRequest
+	155, // 113: monofs.MonoFSRouter.ReadGuardianPath:input_type -> monofs.ReadGuardianPathRequest
+	157, // 114: monofs.MonoFSRouter.SubscribeGuardianChanges:input_type -> monofs.SubscribeGuardianChangesRequest
+	159, // 115: monofs.MonoFSRouter.StreamQueryLogs:input_type -> monofs.QueryLogsRequest
+	162, // 116: monofs.MonoFSRouter.StreamQueryMetrics:input_type -> monofs.QueryMetricsRequest
+	164, // 117: monofs.MonoFSRouter.StreamQueryTraces:input_type -> monofs.QueryTracesRequest
+	162, // 118: monofs.MonoFSRouter.StreamMetricSeries:input_type -> monofs.QueryMetricsRequest
+	171, // 119: monofs.MonoFSRouter.QueryServiceDiscovery:input_type -> monofs.ServiceDiscoveryRequest
+	159, // 120: monofs.MonoFSRouter.QueryLogs:input_type -> monofs.QueryLogsRequest
+	162, // 121: monofs.MonoFSRouter.QueryMetrics:input_type -> monofs.QueryMetricsRequest
+	164, // 122: monofs.MonoFSRouter.QueryTraces:input_type -> monofs.QueryTracesRequest
+	199, // 123: monofs.MonoFSRouter.QueryDuckDBSQL:input_type -> monofs.QueryDuckDBSQLRequest
+	203, // 124: monofs.MonoFSRouter.QuerySQL:input_type -> monofs.QuerySQLRequest
+	167, // 125: monofs.MonoFSRouter.AggregateTelemetry:input_type -> monofs.AggregateTelemetryRequest
+	175, // 126: monofs.MonoFSRouter.IngestLogs:input_type -> monofs.IngestLogsRequest
+	178, // 127: monofs.MonoFSRouter.IngestMetrics:input_type -> monofs.IngestMetricsRequest
+	181, // 128: monofs.MonoFSRouter.IngestTraces:input_type -> monofs.IngestTracesRequest
+	120, // 129: monofs.MonoFSRouter.AddWhitelistedClient:input_type -> monofs.AddWhitelistedClientRequest
+	122, // 130: monofs.MonoFSRouter.RemoveWhitelistedClient:input_type -> monofs.RemoveWhitelistedClientRequest
+	124, // 131: monofs.MonoFSRouter.ListWhitelistedClients:input_type -> monofs.ListWhitelistedClientsRequest
+	127, // 132: monofs.MonoFSRouter.SetWhitelistEnabled:input_type -> monofs.SetWhitelistEnabledRequest
+	129, // 133: monofs.MonoFSRouter.GetWhitelistStatus:input_type -> monofs.GetWhitelistStatusRequest
+	137, // 134: monofs.MonoFSRouter.SubscribeToChanges:input_type -> monofs.SubscribeChangesRequest
+	76,  // 135: monofs.MonoFSRouter.UploadWorkspaceBundle:input_type -> monofs.WorkspaceBundleChunk
+	76,  // 136: monofs.MonoFSRouter.UploadWorkspaceCommitBundle:input_type -> monofs.WorkspaceBundleChunk
+	78,  // 137: monofs.MonoFSRouter.PublishWorkspace:input_type -> monofs.PublishWorkspaceRequest
+	79,  // 138: monofs.MonoFSRouter.PushWorkspaceCommits:input_type -> monofs.PushWorkspaceCommitsRequest
+	80,  // 139: monofs.MonoFSRouter.RefreshWorkspace:input_type -> monofs.RefreshWorkspaceRequest
+	85,  // 140: monofs.MonoFSRouter.GetWorkspaceSyncJob:input_type -> monofs.GetWorkspaceSyncJobRequest
+	86,  // 141: monofs.MonoFSRouter.ListWorkspaceSyncJobs:input_type -> monofs.ListWorkspaceSyncJobsRequest
+	88,  // 142: monofs.MonoFSRouter.CancelWorkspaceSyncJob:input_type -> monofs.CancelWorkspaceSyncJobRequest
+	183, // 143: monofs.MonoFSRouter.QueryLedger:input_type -> monofs.QueryLedgerRequest
+	190, // 144: monofs.MonoFSRouter.GetUpstreamLog:input_type -> monofs.UpstreamLogRequest
+	193, // 145: monofs.MonoFSRouter.GetUpstreamTags:input_type -> monofs.UpstreamTagsRequest
+	196, // 146: monofs.MonoFSRouter.GetUpstreamBlame:input_type -> monofs.UpstreamBlameRequest
+	21,  // 147: monofs.MonoFS.Lookup:input_type -> monofs.LookupRequest
+	23,  // 148: monofs.MonoFS.GetAttr:input_type -> monofs.GetAttrRequest
+	25,  // 149: monofs.MonoFS.ReadDir:input_type -> monofs.ReadDirRequest
+	27,  // 150: monofs.MonoFS.Read:input_type -> monofs.ReadRequest
+	29,  // 151: monofs.MonoFS.Create:input_type -> monofs.CreateRequest
+	31,  // 152: monofs.MonoFS.Write:input_type -> monofs.WriteRequest
+	33,  // 153: monofs.MonoFS.Authenticate:input_type -> monofs.AuthRequest
+	18,  // 154: monofs.MonoFS.GetNodeInfo:input_type -> monofs.NodeInfoRequest
+	38,  // 155: monofs.MonoFS.IngestFile:input_type -> monofs.IngestFileRequest
+	40,  // 156: monofs.MonoFS.IngestFileBatch:input_type -> monofs.IngestFileBatchRequest
+	42,  // 157: monofs.MonoFS.IngestReplicaBatch:input_type -> monofs.IngestReplicaBatchRequest
+	44,  // 158: monofs.MonoFS.RegisterRepository:input_type -> monofs.RegisterRepositoryRequest
+	46,  // 159: monofs.MonoFS.StreamRepositoryFiles:input_type -> monofs.GetRepositoryFilesRequest
+	46,  // 160: monofs.MonoFS.GetRepositoryFiles:input_type -> monofs.GetRepositoryFilesRequest
+	49,  // 161: monofs.MonoFS.SyncMetadataFromNode:input_type -> monofs.SyncMetadataFromNodeRequest
+	51,  // 162: monofs.MonoFS.ClearFailoverCache:input_type -> monofs.ClearFailoverCacheRequest
+	53,  // 163: monofs.MonoFS.ListRepositories:input_type -> monofs.ListRepositoriesRequest
+	56,  // 164: monofs.MonoFS.GetRepositoryInfo:input_type -> monofs.GetRepositoryInfoRequest
+	58,  // 165: monofs.MonoFS.ListGuardianPartitions:input_type -> monofs.ListGuardianPartitionsRequest
+	61,  // 166: monofs.MonoFS.GetOnboardingStatus:input_type -> monofs.OnboardingStatusRequest
+	63,  // 167: monofs.MonoFS.MarkRepositoryOnboarded:input_type -> monofs.MarkRepositoryOnboardedRequest
+	71,  // 168: monofs.MonoFS.DeleteFile:input_type -> monofs.DeleteFileRequest
+	90,  // 169: monofs.MonoFS.DeleteRepository:input_type -> monofs.DeleteRepositoryOnNodeRequest
+	131, // 170: monofs.MonoFS.DeleteDirectoryRecursive:input_type -> monofs.DeleteDirectoryRecursiveRequest
+	73,  // 171: monofs.MonoFS.BuildDirectoryIndexes:input_type -> monofs.BuildDirectoryIndexesRequest
+	118, // 172: monofs.MonoFS.GetPredictorStats:input_type -> monofs.PredictorStatsRequest
+	159, // 173: monofs.MonoFS.StreamQueryLogs:input_type -> monofs.QueryLogsRequest
+	162, // 174: monofs.MonoFS.StreamQueryMetrics:input_type -> monofs.QueryMetricsRequest
+	164, // 175: monofs.MonoFS.StreamQueryTraces:input_type -> monofs.QueryTracesRequest
+	162, // 176: monofs.MonoFS.StreamMetricSeries:input_type -> monofs.QueryMetricsRequest
+	171, // 177: monofs.MonoFS.QueryServiceDiscovery:input_type -> monofs.ServiceDiscoveryRequest
+	159, // 178: monofs.MonoFS.QueryLogs:input_type -> monofs.QueryLogsRequest
+	162, // 179: monofs.MonoFS.QueryMetrics:input_type -> monofs.QueryMetricsRequest
+	164, // 180: monofs.MonoFS.QueryTraces:input_type -> monofs.QueryTracesRequest
+	199, // 181: monofs.MonoFS.QueryDuckDBSQL:input_type -> monofs.QueryDuckDBSQLRequest
+	205, // 182: monofs.MonoFS.QueryPartial:input_type -> monofs.QueryPartialRequest
+	167, // 183: monofs.MonoFS.AggregateTelemetry:input_type -> monofs.AggregateTelemetryRequest
+	175, // 184: monofs.MonoFS.IngestLogs:input_type -> monofs.IngestLogsRequest
+	178, // 185: monofs.MonoFS.IngestMetrics:input_type -> monofs.IngestMetricsRequest
+	181, // 186: monofs.MonoFS.IngestTraces:input_type -> monofs.IngestTracesRequest
+	185, // 187: monofs.MonoFS.AppendLedgerEntries:input_type -> monofs.AppendLedgerEntriesRequest
+	183, // 188: monofs.MonoFS.QueryLedger:input_type -> monofs.QueryLedgerRequest
+	14,  // 189: monofs.MonoFSRouter.GetClusterInfo:output_type -> monofs.ClusterInfoResponse
+	17,  // 190: monofs.MonoFSRouter.Heartbeat:output_type -> monofs.HeartbeatResponse
+	36,  // 191: monofs.MonoFSRouter.IngestRepository:output_type -> monofs.IngestProgress
+	66,  // 192: monofs.MonoFSRouter.NotifyRepositoryIngested:output_type -> monofs.NotifyRepositoryIngestedResponse
+	68,  // 193: monofs.MonoFSRouter.DeleteRepository:output_type -> monofs.DeleteRepositoryResponse
+	70,  // 194: monofs.MonoFSRouter.GetNodeForFile:output_type -> monofs.GetNodeForFileResponse
+	94,  // 195: monofs.MonoFSRouter.RegisterClient:output_type -> monofs.RegisterClientResponse
+	96,  // 196: monofs.MonoFSRouter.UnregisterClient:output_type -> monofs.UnregisterClientResponse
+	98,  // 197: monofs.MonoFSRouter.ClientHeartbeat:output_type -> monofs.ClientHeartbeatResponse
+	100, // 198: monofs.MonoFSRouter.ListClients:output_type -> monofs.ListClientsResponse
+	103, // 199: monofs.MonoFSRouter.RequestFailover:output_type -> monofs.FailoverResponse
+	116, // 200: monofs.MonoFSRouter.GetNodeFiles:output_type -> monofs.GetNodeFilesResponse
+	105, // 201: monofs.MonoFSRouter.GetClusterStats:output_type -> monofs.ClusterStatsResponse
+	107, // 202: monofs.MonoFSRouter.GetNodeStats:output_type -> monofs.NodeStatsResponse
+	112, // 203: monofs.MonoFSRouter.DrainCluster:output_type -> monofs.DrainClusterResponse
+	114, // 204: monofs.MonoFSRouter.UndrainCluster:output_type -> monofs.UndrainClusterResponse
+	134, // 205: monofs.MonoFSRouter.DeleteGuardianFile:output_type -> monofs.DeleteGuardianFileResponse
+	136, // 206: monofs.MonoFSRouter.DeleteGuardianDirectory:output_type -> monofs.DeleteGuardianDirectoryResponse
+	141, // 207: monofs.MonoFSRouter.InjectGuardianPartition:output_type -> monofs.InjectGuardianPartitionResponse
+	148, // 208: monofs.MonoFSRouter.UpsertGuardianPaths:output_type -> monofs.UpsertGuardianPathsResponse
+	148, // 209: monofs.MonoFSRouter.UpsertGuardianPathsStream:output_type -> monofs.UpsertGuardianPathsResponse
+	150, // 210: monofs.MonoFSRouter.DeleteGuardianPaths:output_type -> monofs.DeleteGuardianPathsResponse
+	152, // 211: monofs.MonoFSRouter.ListGuardianVersions:output_type -> monofs.ListGuardianVersionsResponse
+	154, // 212: monofs.MonoFSRouter.GetGuardianVersion:output_type -> monofs.GetGuardianVersionResponse
+	156, // 213: monofs.MonoFSRouter.ReadGuardianPath:output_type -> monofs.ReadGuardianPathResponse
+	158, // 214: monofs.MonoFSRouter.SubscribeGuardianChanges:output_type -> monofs.GuardianChangeEvent
+	169, // 215: monofs.MonoFSRouter.StreamQueryLogs:output_type -> monofs.QueryResultItem
+	169, // 216: monofs.MonoFSRouter.StreamQueryMetrics:output_type -> monofs.QueryResultItem
+	169, // 217: monofs.MonoFSRouter.StreamQueryTraces:output_type -> monofs.QueryResultItem
+	170, // 218: monofs.MonoFSRouter.StreamMetricSeries:output_type -> monofs.MetricSeriesItem
+	173, // 219: monofs.MonoFSRouter.QueryServiceDiscovery:output_type -> monofs.ServiceDiscoveryResponse
+	160, // 220: monofs.MonoFSRouter.QueryLogs:output_type -> monofs.QueryLogsResponse
+	163, // 221: monofs.MonoFSRouter.QueryMetrics:output_type -> monofs.QueryMetricsResponse
+	165, // 222: monofs.MonoFSRouter.QueryTraces:output_type -> monofs.QueryTracesResponse
+	200, // 223: monofs.MonoFSRouter.QueryDuckDBSQL:output_type -> monofs.QueryDuckDBSQLResponse
+	204, // 224: monofs.MonoFSRouter.QuerySQL:output_type -> monofs.QuerySQLResponse
+	168, // 225: monofs.MonoFSRouter.AggregateTelemetry:output_type -> monofs.AggregateTelemetryResponse
+	176, // 226: monofs.MonoFSRouter.IngestLogs:output_type -> monofs.IngestLogsResponse
+	179, // 227: monofs.MonoFSRouter.IngestMetrics:output_type -> monofs.IngestMetricsResponse
+	182, // 228: monofs.MonoFSRouter.IngestTraces:output_type -> monofs.IngestTracesResponse
+	121, // 229: monofs.MonoFSRouter.AddWhitelistedClient:output_type -> monofs.AddWhitelistedClientResponse
+	123, // 230: monofs.MonoFSRouter.RemoveWhitelistedClient:output_type -> monofs.RemoveWhitelistedClientResponse
+	125, // 231: monofs.MonoFSRouter.ListWhitelistedClients:output_type -> monofs.ListWhitelistedClientsResponse
+	128, // 232: monofs.MonoFSRouter.SetWhitelistEnabled:output_type -> monofs.SetWhitelistEnabledResponse
+	130, // 233: monofs.MonoFSRouter.GetWhitelistStatus:output_type -> monofs.GetWhitelistStatusResponse
+	138, // 234: monofs.MonoFSRouter.SubscribeToChanges:output_type -> monofs.ChangeEvent
+	77,  // 235: monofs.MonoFSRouter.UploadWorkspaceBundle:output_type -> monofs.UploadWorkspaceBundleResponse
+	77,  // 236: monofs.MonoFSRouter.UploadWorkspaceCommitBundle:output_type -> monofs.UploadWorkspaceBundleResponse
+	84,  // 237: monofs.MonoFSRouter.PublishWorkspace:output_type -> monofs.WorkspaceSyncEvent
+	84,  // 238: monofs.MonoFSRouter.PushWorkspaceCommits:output_type -> monofs.WorkspaceSyncEvent
+	84,  // 239: monofs.MonoFSRouter.RefreshWorkspace:output_type -> monofs.WorkspaceSyncEvent
+	83,  // 240: monofs.MonoFSRouter.GetWorkspaceSyncJob:output_type -> monofs.WorkspaceSyncJob
+	87,  // 241: monofs.MonoFSRouter.ListWorkspaceSyncJobs:output_type -> monofs.ListWorkspaceSyncJobsResponse
+	89,  // 242: monofs.MonoFSRouter.CancelWorkspaceSyncJob:output_type -> monofs.CancelWorkspaceSyncJobResponse
+	184, // 243: monofs.MonoFSRouter.QueryLedger:output_type -> monofs.QueryLedgerResponse
+	192, // 244: monofs.MonoFSRouter.GetUpstreamLog:output_type -> monofs.UpstreamLogResponse
+	195, // 245: monofs.MonoFSRouter.GetUpstreamTags:output_type -> monofs.UpstreamTagsResponse
+	198, // 246: monofs.MonoFSRouter.GetUpstreamBlame:output_type -> monofs.UpstreamBlameResponse
+	22,  // 247: monofs.MonoFS.Lookup:output_type -> monofs.LookupResponse
+	24,  // 248: monofs.MonoFS.GetAttr:output_type -> monofs.GetAttrResponse
+	26,  // 249: monofs.MonoFS.ReadDir:output_type -> monofs.DirEntry
+	28,  // 250: monofs.MonoFS.Read:output_type -> monofs.DataChunk
+	30,  // 251: monofs.MonoFS.Create:output_type -> monofs.CreateResponse
+	32,  // 252: monofs.MonoFS.Write:output_type -> monofs.WriteResponse
+	34,  // 253: monofs.MonoFS.Authenticate:output_type -> monofs.AuthResponse
+	19,  // 254: monofs.MonoFS.GetNodeInfo:output_type -> monofs.NodeInfoResponse
+	39,  // 255: monofs.MonoFS.IngestFile:output_type -> monofs.IngestFileResponse
+	41,  // 256: monofs.MonoFS.IngestFileBatch:output_type -> monofs.IngestFileBatchResponse
+	43,  // 257: monofs.MonoFS.IngestReplicaBatch:output_type -> monofs.IngestReplicaBatchResponse
+	45,  // 258: monofs.MonoFS.RegisterRepository:output_type -> monofs.RegisterRepositoryResponse
+	48,  // 259: monofs.MonoFS.StreamRepositoryFiles:output_type -> monofs.RepositoryFileItem
+	47,  // 260: monofs.MonoFS.GetRepositoryFiles:output_type -> monofs.GetRepositoryFilesResponse
+	50,  // 261: monofs.MonoFS.SyncMetadataFromNode:output_type -> monofs.SyncMetadataFromNodeResponse
+	52,  // 262: monofs.MonoFS.ClearFailoverCache:output_type -> monofs.ClearFailoverCacheResponse
+	55,  // 263: monofs.MonoFS.ListRepositories:output_type -> monofs.ListRepositoriesResponse
+	57,  // 264: monofs.MonoFS.GetRepositoryInfo:output_type -> monofs.GetRepositoryInfoResponse
+	60,  // 265: monofs.MonoFS.ListGuardianPartitions:output_type -> monofs.ListGuardianPartitionsResponse
+	62,  // 266: monofs.MonoFS.GetOnboardingStatus:output_type -> monofs.OnboardingStatusResponse
+	64,  // 267: monofs.MonoFS.MarkRepositoryOnboarded:output_type -> monofs.MarkRepositoryOnboardedResponse
+	72,  // 268: monofs.MonoFS.DeleteFile:output_type -> monofs.DeleteFileResponse
+	91,  // 269: monofs.MonoFS.DeleteRepository:output_type -> monofs.DeleteRepositoryOnNodeResponse
+	132, // 270: monofs.MonoFS.DeleteDirectoryRecursive:output_type -> monofs.DeleteDirectoryRecursiveResponse
+	74,  // 271: monofs.MonoFS.BuildDirectoryIndexes:output_type -> monofs.BuildDirectoryIndexesResponse
+	119, // 272: monofs.MonoFS.GetPredictorStats:output_type -> monofs.PredictorStatsResponse
+	169, // 273: monofs.MonoFS.StreamQueryLogs:output_type -> monofs.QueryResultItem
+	169, // 274: monofs.MonoFS.StreamQueryMetrics:output_type -> monofs.QueryResultItem
+	169, // 275: monofs.MonoFS.StreamQueryTraces:output_type -> monofs.QueryResultItem
+	170, // 276: monofs.MonoFS.StreamMetricSeries:output_type -> monofs.MetricSeriesItem
+	173, // 277: monofs.MonoFS.QueryServiceDiscovery:output_type -> monofs.ServiceDiscoveryResponse
+	160, // 278: monofs.MonoFS.QueryLogs:output_type -> monofs.QueryLogsResponse
+	163, // 279: monofs.MonoFS.QueryMetrics:output_type -> monofs.QueryMetricsResponse
+	165, // 280: monofs.MonoFS.QueryTraces:output_type -> monofs.QueryTracesResponse
+	200, // 281: monofs.MonoFS.QueryDuckDBSQL:output_type -> monofs.QueryDuckDBSQLResponse
+	206, // 282: monofs.MonoFS.QueryPartial:output_type -> monofs.QueryPartialResponse
+	168, // 283: monofs.MonoFS.AggregateTelemetry:output_type -> monofs.AggregateTelemetryResponse
+	176, // 284: monofs.MonoFS.IngestLogs:output_type -> monofs.IngestLogsResponse
+	179, // 285: monofs.MonoFS.IngestMetrics:output_type -> monofs.IngestMetricsResponse
+	182, // 286: monofs.MonoFS.IngestTraces:output_type -> monofs.IngestTracesResponse
+	186, // 287: monofs.MonoFS.AppendLedgerEntries:output_type -> monofs.AppendLedgerEntriesResponse
+	184, // 288: monofs.MonoFS.QueryLedger:output_type -> monofs.QueryLedgerResponse
+	189, // [189:289] is the sub-list for method output_type
+	89,  // [89:189] is the sub-list for method input_type
+	89,  // [89:89] is the sub-list for extension type_name
+	89,  // [89:89] is the sub-list for extension extendee
+	0,   // [0:89] is the sub-list for field type_name
 }
 
 func init() { file_api_proto_monofs_proto_init() }
@@ -15912,7 +16254,7 @@ func file_api_proto_monofs_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_api_proto_monofs_proto_rawDesc), len(file_api_proto_monofs_proto_rawDesc)),
 			NumEnums:      13,
-			NumMessages:   204,
+			NumMessages:   207,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

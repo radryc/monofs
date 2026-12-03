@@ -76,6 +76,9 @@ func (m *Manifest) ActivePacks() []PackRef {
 
 // ActivePackIDs returns the IDs of the currently readable packs.
 func (m *Manifest) ActivePackIDs() []string {
+	if m == nil {
+		return nil
+	}
 	ids := make([]string, 0, len(m.Packs))
 	for _, p := range m.Packs {
 		ids = append(ids, p.ID)

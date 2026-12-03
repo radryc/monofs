@@ -13,6 +13,13 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+// serviceDiscoveryBackend is implemented by backends that expose the
+// manifest-backed service catalog. It is optional so older test/backend
+// implementations do not have to grow a new method.
+type serviceDiscoveryBackend interface {
+	DiscoverServices(context.Context, string, time.Time, time.Time, []logengine.Signal) ([]logengine.DiscoveredService, bool, error)
+}
+
 // DoctorBackend is the interface the server uses to ingest and query telemetry signals.
 // *logengine.LogEngine satisfies this interface.
 type DoctorBackend interface {

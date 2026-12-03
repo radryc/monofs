@@ -514,6 +514,13 @@ func (s *TraceStore) streamMetricDiscovery(ctx context.Context, query logengine.
 	}
 }
 
+// DiscoverServices returns the manifest-backed service catalog. ClickHouse
+// has no chunk manifests; callers fall back to the scan-based catalog when this
+// returns an error.
+func (s *TraceStore) DiscoverServices(context.Context, time.Time, time.Time, []logengine.Signal) ([]logengine.DiscoveredService, error) {
+	return nil, fmt.Errorf("service discovery is not implemented for the ClickHouse backend")
+}
+
 // StreamMetricSeries streams one metadata row per distinct series.
 func (s *TraceStore) StreamMetricSeries(ctx context.Context, query logengine.MetricQuery, from, to time.Time, yield func(logengine.MetricSeriesMeta) error) error {
 	query, _ = logengine.StripMetricDiscoveryMatchers(query)

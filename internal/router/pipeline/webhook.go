@@ -112,13 +112,16 @@ func (h *WebhookHandler) handleGitHub(w http.ResponseWriter, r *http.Request, ev
 		event.EventType = TriggerPullRequest
 	case "create":
 		event = h.parseGitHubCreate(body)
+		if event.Tag != "" {
+			event.EventType = TriggerTag
+		}
 	default:
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(`{"message": "event type not supported"}`))
 		return
 	}
 
-	if event.CommitSHA == "" {
+	if event.CommitSHA == "" && event.EventType != TriggerTag {
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(`{"message": "no commit to process"}`))
 		return
@@ -162,7 +165,7 @@ func (h *WebhookHandler) handleGitLab(w http.ResponseWriter, r *http.Request, ev
 		return
 	}
 
-	if event.CommitSHA == "" {
+	if event.CommitSHA == "" && event.EventType != TriggerTag {
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(`{"message": "no commit to process"}`))
 		return
@@ -404,8 +407,9 @@ func (h *WebhookHandler) parseGitLabMergeRequest(body []byte) WebhookEvent {
 }
 
 type gitLabTagPushEvent struct {
-	Ref      string `json:"ref"`
-	UserName string `json:"user_username"`
+	Ref         string `json:"ref"`
+	CheckoutSHA string `json:"checkout_sha"`
+	UserName    string `json:"user_username"`
 	Project  struct {
 		WebURL string `json:"web_url"`
 	} `json:"project"`
@@ -420,9 +424,10 @@ func (h *WebhookHandler) parseGitLabTagPush(body []byte) WebhookEvent {
 	tag := strings.TrimPrefix(evt.Ref, "refs/tags/")
 
 	return WebhookEvent{
-		Tag:     tag,
-		RepoURL: evt.Project.WebURL,
-		Sender:  evt.UserName,
+		CommitSHA: evt.CheckoutSHA,
+		Tag:       tag,
+		RepoURL:   evt.Project.WebURL,
+		Sender:    evt.UserName,
 	}
 }
 

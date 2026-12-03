@@ -1879,6 +1879,137 @@ func (r *Router) StreamMetricSeries(req *pb.QueryMetricsRequest, stream grpc.Ser
 	return nil
 }
 
+// QueryServiceDiscovery implements pb.MonoFSRouterServer. Chunk manifests are
+// shard-local, so the router fans out to every healthy node and merges the
+// per-service signal/partition/time information.
+func (r *Router) QueryServiceDiscovery(ctx context.Context, req *pb.ServiceDiscoveryRequest) (*pb.ServiceDiscoveryResponse, error) {
+	r.logger.Info("service discovery index request", "tenant", req.GetTenant())
+	if r.sharedTelemetryReads() {
+		return r.queryServiceDiscoveryOneNode(ctx, req)
+	}
+	clients := r.allHealthyNodeClients()
+	if len(clients) == 0 {
+		return nil, fmt.Errorf("no healthy nodes available")
+	}
+	type result struct {
+		services []*pb.DiscoveredService
+		partial  bool
+		err      error
+	}
+	results := make(chan result, len(clients))
+	var wg sync.WaitGroup
+	for _, client := range clients {
+		wg.Add(1)
+		go func(cl pb.MonoFSClient) {
+			defer wg.Done()
+			resp, err := cl.QueryServiceDiscovery(ctx, req)
+			if err != nil {
+				results <- result{err: err}
+				return
+			}
+			results <- result{services: resp.GetServices(), partial: resp.GetPartial()}
+		}(client)
+	}
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
+
+	merged := make(map[string]*pb.DiscoveredService)
+	var firstErr error
+	success := false
+	partial := false
+	for res := range results {
+		if res.err != nil {
+			if firstErr == nil {
+				firstErr = res.err
+			}
+			continue
+		}
+		success = true
+		if res.partial {
+			partial = true
+		}
+		for _, service := range res.services {
+			if service == nil || service.GetService() == "" {
+				continue
+			}
+			current := merged[service.GetService()]
+			if current == nil {
+				current = &pb.DiscoveredService{Service: service.GetService()}
+				merged[service.GetService()] = current
+			}
+			current.Partitions = mergeUniqueStrings(current.GetPartitions(), service.GetPartitions())
+			current.Signals = mergeUniqueStrings(current.GetSignals(), service.GetSignals())
+			if current.GetAssetType() == "" {
+				current.AssetType = service.GetAssetType()
+			}
+			if current.GetIdentityKind() == "" {
+				current.IdentityKind = service.GetIdentityKind()
+			}
+			current.LogCount += service.GetLogCount()
+			current.ErrorCount += service.GetErrorCount()
+			current.TraceCount += service.GetTraceCount()
+			current.TraceErrorCount += service.GetTraceErrorCount()
+			current.MetricSeriesCount += service.GetMetricSeriesCount()
+			if service.GetFirstSeenUnixNano() > 0 && (current.GetFirstSeenUnixNano() == 0 || service.GetFirstSeenUnixNano() < current.GetFirstSeenUnixNano()) {
+				current.FirstSeenUnixNano = service.GetFirstSeenUnixNano()
+			}
+			if service.GetLastSeenUnixNano() > current.GetLastSeenUnixNano() {
+				current.LastSeenUnixNano = service.GetLastSeenUnixNano()
+			}
+		}
+	}
+	if !success && firstErr != nil {
+		return nil, firstErr
+	}
+	out := make([]*pb.DiscoveredService, 0, len(merged))
+	for _, service := range merged {
+		sort.Strings(service.Partitions)
+		sort.Strings(service.Signals)
+		out = append(out, service)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].GetService() < out[j].GetService() })
+	return &pb.ServiceDiscoveryResponse{Services: out, Partial: partial}, nil
+}
+
+func (r *Router) queryServiceDiscoveryOneNode(ctx context.Context, req *pb.ServiceDiscoveryRequest) (*pb.ServiceDiscoveryResponse, error) {
+	targets := r.allHealthyNodeTargets()
+	if len(targets) == 0 {
+		return nil, fmt.Errorf("no healthy nodes available")
+	}
+	var firstErr error
+	for _, target := range targets {
+		resp, err := target.client.QueryServiceDiscovery(ctx, req)
+		if err == nil {
+			return resp, nil
+		}
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
+	return nil, fmt.Errorf("query service discovery failed on all nodes: %w", firstErr)
+}
+
+func mergeUniqueStrings(dst, src []string) []string {
+	for _, value := range src {
+		if value == "" {
+			continue
+		}
+		found := false
+		for _, existing := range dst {
+			if existing == value {
+				found = true
+				break
+			}
+		}
+		if !found {
+			dst = append(dst, value)
+		}
+	}
+	return dst
+}
+
 // IngestLogs implements pb.MonoFSRouterServer.
 func (r *Router) IngestLogs(ctx context.Context, req *pb.IngestLogsRequest) (*pb.IngestLogsResponse, error) {
 	client, err := r.telemetryNodeClient("logs", req.GetChunkId())

@@ -58,6 +58,52 @@ func collectMetricPartitions(metrics []MetricRecord) []string {
 	return sortedKeys(values)
 }
 
+func collectLogServicePartitions(logs []LogRecord) map[string][]string {
+	out := make(map[string][]string)
+	for _, record := range logs {
+		addServicePartition(out, record.Service, recordPartition(record.Labels))
+	}
+	return sortedServicePartitions(out)
+}
+
+func collectMetricServicePartitions(metrics []MetricRecord) map[string][]string {
+	out := make(map[string][]string)
+	for _, record := range metrics {
+		addServicePartition(out, record.Service, recordPartition(record.Labels))
+	}
+	return sortedServicePartitions(out)
+}
+
+func collectSpanServicePartitions(spans []SpanRecord) map[string][]string {
+	out := make(map[string][]string)
+	for _, record := range spans {
+		addServicePartition(out, record.Service, recordPartition(record.Attributes))
+	}
+	return sortedServicePartitions(out)
+}
+
+func addServicePartition(out map[string][]string, service, partition string) {
+	if service == "" || partition == "" {
+		return
+	}
+	for _, existing := range out[service] {
+		if existing == partition {
+			return
+		}
+	}
+	out[service] = append(out[service], partition)
+}
+
+func sortedServicePartitions(values map[string][]string) map[string][]string {
+	if len(values) == 0 {
+		return nil
+	}
+	for service := range values {
+		sort.Strings(values[service])
+	}
+	return values
+}
+
 func collectSpanPartitions(spans []SpanRecord) []string {
 	values := make(map[string]struct{})
 	for _, record := range spans {

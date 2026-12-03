@@ -64,6 +64,17 @@ func NewStore(owners OwnershipChecker) *Store {
 }
 
 // Create opens a new proposal authored by author for the given partition paths.
+// cloneProposal returns a copy that does not share the Paths backing array
+// with the stored proposal.
+func cloneProposal(p *Proposal) *Proposal {
+	if p == nil {
+		return nil
+	}
+	clone := *p
+	clone.Paths = append([]string(nil), p.Paths...)
+	return &clone
+}
+
 func (s *Store) Create(author, partition string, paths []string, title, description string) (*Proposal, error) {
 	if author == "" {
 		return nil, fmt.Errorf("mergerequest: author is required")
@@ -87,8 +98,7 @@ func (s *Store) Create(author, partition string, paths []string, title, descript
 		UpdatedAt:   now,
 	}
 	s.proposals[p.ID] = p
-	clone := *p
-	return &clone, nil
+	return cloneProposal(p), nil
 }
 
 // Get returns a copy of a proposal by id.
@@ -99,8 +109,7 @@ func (s *Store) Get(id string) (*Proposal, bool) {
 	if !ok {
 		return nil, false
 	}
-	clone := *p
-	return &clone, true
+	return cloneProposal(p), true
 }
 
 // List returns copies of proposals, optionally filtered by partition ("" = all).
@@ -112,8 +121,7 @@ func (s *Store) List(partition string) []*Proposal {
 		if partition != "" && p.Partition != partition {
 			continue
 		}
-		clone := *p
-		out = append(out, &clone)
+		out = append(out, cloneProposal(p))
 	}
 	return out
 }
@@ -147,8 +155,7 @@ func (s *Store) Approve(ctx context.Context, id string, approver authz.Identity)
 	}
 	p.State = StateApproved
 	p.UpdatedAt = s.now().Unix()
-	clone := *p
-	return &clone, nil
+	return cloneProposal(p), nil
 }
 
 // Merge merges an approved proposal. The merger must own every affected path.
@@ -167,8 +174,7 @@ func (s *Store) Merge(ctx context.Context, id string, merger authz.Identity) (*P
 	}
 	p.State = StateMerged
 	p.UpdatedAt = s.now().Unix()
-	clone := *p
-	return &clone, nil
+	return cloneProposal(p), nil
 }
 
 // Reject closes a proposal without merging. Only an owner may reject.
@@ -187,8 +193,7 @@ func (s *Store) Reject(ctx context.Context, id string, by authz.Identity) (*Prop
 	}
 	p.State = StateRejected
 	p.UpdatedAt = s.now().Unix()
-	clone := *p
-	return &clone, nil
+	return cloneProposal(p), nil
 }
 
 func (s *Store) requireOwner(ctx context.Context, p *Proposal, id authz.Identity) error {
