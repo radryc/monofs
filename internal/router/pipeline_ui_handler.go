@@ -30,6 +30,9 @@ func (r *Router) handlePipelinesAPI(w http.ResponseWriter, req *http.Request) {
 		}
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 
+	case len(parts) == 2 && parts[1] == "runs":
+		r.handlePipelineRunsList(w, req, parts[0])
+
 	case len(parts) >= 3 && parts[1] == "runs":
 		pipelineName := parts[0]
 		if len(parts) == 3 && parts[2] == "runs" {

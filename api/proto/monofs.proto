@@ -68,6 +68,10 @@ service MonoFSRouter {
     // StreamMetricSeries streams per-series metadata (name, labels, first/last
     // sample time) from the chunk series index without scanning sample data.
     rpc StreamMetricSeries(QueryMetricsRequest) returns (stream MetricSeriesItem);
+    // QueryServiceDiscovery returns the per-tenant service catalog from chunk
+    // manifests (services, partitions, signals, first/last seen). It never
+    // scans sample data.
+    rpc QueryServiceDiscovery(ServiceDiscoveryRequest) returns (ServiceDiscoveryResponse);
     rpc QueryLogs(QueryLogsRequest) returns (QueryLogsResponse);
     rpc QueryMetrics(QueryMetricsRequest) returns (QueryMetricsResponse);
     rpc QueryTraces(QueryTracesRequest) returns (QueryTracesResponse);
@@ -180,6 +184,10 @@ service MonoFS {
     // StreamMetricSeries streams per-series metadata (name, labels, first/last
     // sample time) from the chunk series index without scanning sample data.
     rpc StreamMetricSeries(QueryMetricsRequest) returns (stream MetricSeriesItem);
+    // QueryServiceDiscovery returns the per-tenant service catalog from chunk
+    // manifests (services, partitions, signals, first/last seen). It never
+    // scans sample data.
+    rpc QueryServiceDiscovery(ServiceDiscoveryRequest) returns (ServiceDiscoveryResponse);
     rpc QueryLogs(QueryLogsRequest) returns (QueryLogsResponse);
     rpc QueryMetrics(QueryMetricsRequest) returns (QueryMetricsResponse);
     rpc QueryTraces(QueryTracesRequest) returns (QueryTracesResponse);
@@ -1495,6 +1503,42 @@ message MetricSeriesItem {
     string description = 8;
 }
 
+// ServiceDiscoveryRequest selects the service catalog window and signals.
+message ServiceDiscoveryRequest {
+    string tenant = 1;
+    int64 from_unix_nano = 2;
+    int64 to_unix_nano = 3;
+    // signals filters the catalog to logs, metrics, and/or traces. Empty means
+    // all signals.
+    repeated string signals = 4;
+    repeated string visible_partitions = 5;
+    bool visible_partitions_set = 6;
+}
+
+// DiscoveredService is one service present in the selected window. It is
+// derived from chunk manifests, not sample records.
+message DiscoveredService {
+    string service = 1;
+    repeated string partitions = 2;
+    repeated string signals = 3;
+    int64 first_seen_unix_nano = 4;
+    int64 last_seen_unix_nano = 5;
+    string asset_type = 6;
+    string identity_kind = 7;
+    int64 log_count = 8;
+    int64 error_count = 9;
+    int64 trace_count = 10;
+    int64 metric_series_count = 11;
+    int64 trace_error_count = 12;
+}
+
+message ServiceDiscoveryResponse {
+    repeated DiscoveredService services = 1;
+    // partial is true when one or more chunks in the window did not carry the
+    // current discovery manifest schema.
+    bool partial = 2;
+}
+
 // LogEntry is a single log record for ingest.
 message LogEntry {
     int64 timestamp_unix_nano = 1;
@@ -1509,6 +1553,7 @@ message LogEntry {
 
 message IngestLogsRequest {
     string chunk_id = 1;
+    string tenant = 3;
     repeated LogEntry logs = 2;
 }
 
@@ -1532,6 +1577,7 @@ message MetricEntry {
 
 message IngestMetricsRequest {
     string chunk_id = 1;
+    string tenant = 3;
     repeated MetricEntry metrics = 2;
 }
 
@@ -1554,6 +1600,7 @@ message SpanEntry {
 
 message IngestTracesRequest {
     string chunk_id = 1;
+    string tenant = 3;
     repeated SpanEntry spans = 2;
 }
 

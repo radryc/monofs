@@ -49,6 +49,7 @@ const (
 	MonoFSRouter_StreamQueryMetrics_FullMethodName          = "/monofs.MonoFSRouter/StreamQueryMetrics"
 	MonoFSRouter_StreamQueryTraces_FullMethodName           = "/monofs.MonoFSRouter/StreamQueryTraces"
 	MonoFSRouter_StreamMetricSeries_FullMethodName          = "/monofs.MonoFSRouter/StreamMetricSeries"
+	MonoFSRouter_QueryServiceDiscovery_FullMethodName       = "/monofs.MonoFSRouter/QueryServiceDiscovery"
 	MonoFSRouter_QueryLogs_FullMethodName                   = "/monofs.MonoFSRouter/QueryLogs"
 	MonoFSRouter_QueryMetrics_FullMethodName                = "/monofs.MonoFSRouter/QueryMetrics"
 	MonoFSRouter_QueryTraces_FullMethodName                 = "/monofs.MonoFSRouter/QueryTraces"
@@ -134,6 +135,10 @@ type MonoFSRouterClient interface {
 	// StreamMetricSeries streams per-series metadata (name, labels, first/last
 	// sample time) from the chunk series index without scanning sample data.
 	StreamMetricSeries(ctx context.Context, in *QueryMetricsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[MetricSeriesItem], error)
+	// QueryServiceDiscovery returns the per-tenant service catalog from chunk
+	// manifests (services, partitions, signals, first/last seen). It never
+	// scans sample data.
+	QueryServiceDiscovery(ctx context.Context, in *ServiceDiscoveryRequest, opts ...grpc.CallOption) (*ServiceDiscoveryResponse, error)
 	QueryLogs(ctx context.Context, in *QueryLogsRequest, opts ...grpc.CallOption) (*QueryLogsResponse, error)
 	QueryMetrics(ctx context.Context, in *QueryMetricsRequest, opts ...grpc.CallOption) (*QueryMetricsResponse, error)
 	QueryTraces(ctx context.Context, in *QueryTracesRequest, opts ...grpc.CallOption) (*QueryTracesResponse, error)
@@ -537,6 +542,16 @@ func (c *monoFSRouterClient) StreamMetricSeries(ctx context.Context, in *QueryMe
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type MonoFSRouter_StreamMetricSeriesClient = grpc.ServerStreamingClient[MetricSeriesItem]
 
+func (c *monoFSRouterClient) QueryServiceDiscovery(ctx context.Context, in *ServiceDiscoveryRequest, opts ...grpc.CallOption) (*ServiceDiscoveryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ServiceDiscoveryResponse)
+	err := c.cc.Invoke(ctx, MonoFSRouter_QueryServiceDiscovery_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *monoFSRouterClient) QueryLogs(ctx context.Context, in *QueryLogsRequest, opts ...grpc.CallOption) (*QueryLogsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(QueryLogsResponse)
@@ -905,6 +920,10 @@ type MonoFSRouterServer interface {
 	// StreamMetricSeries streams per-series metadata (name, labels, first/last
 	// sample time) from the chunk series index without scanning sample data.
 	StreamMetricSeries(*QueryMetricsRequest, grpc.ServerStreamingServer[MetricSeriesItem]) error
+	// QueryServiceDiscovery returns the per-tenant service catalog from chunk
+	// manifests (services, partitions, signals, first/last seen). It never
+	// scans sample data.
+	QueryServiceDiscovery(context.Context, *ServiceDiscoveryRequest) (*ServiceDiscoveryResponse, error)
 	QueryLogs(context.Context, *QueryLogsRequest) (*QueryLogsResponse, error)
 	QueryMetrics(context.Context, *QueryMetricsRequest) (*QueryMetricsResponse, error)
 	QueryTraces(context.Context, *QueryTracesRequest) (*QueryTracesResponse, error)
@@ -1040,6 +1059,9 @@ func (UnimplementedMonoFSRouterServer) StreamQueryTraces(*QueryTracesRequest, gr
 }
 func (UnimplementedMonoFSRouterServer) StreamMetricSeries(*QueryMetricsRequest, grpc.ServerStreamingServer[MetricSeriesItem]) error {
 	return status.Error(codes.Unimplemented, "method StreamMetricSeries not implemented")
+}
+func (UnimplementedMonoFSRouterServer) QueryServiceDiscovery(context.Context, *ServiceDiscoveryRequest) (*ServiceDiscoveryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method QueryServiceDiscovery not implemented")
 }
 func (UnimplementedMonoFSRouterServer) QueryLogs(context.Context, *QueryLogsRequest) (*QueryLogsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method QueryLogs not implemented")
@@ -1630,6 +1652,24 @@ func _MonoFSRouter_StreamMetricSeries_Handler(srv interface{}, stream grpc.Serve
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type MonoFSRouter_StreamMetricSeriesServer = grpc.ServerStreamingServer[MetricSeriesItem]
 
+func _MonoFSRouter_QueryServiceDiscovery_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ServiceDiscoveryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MonoFSRouterServer).QueryServiceDiscovery(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MonoFSRouter_QueryServiceDiscovery_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MonoFSRouterServer).QueryServiceDiscovery(ctx, req.(*ServiceDiscoveryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _MonoFSRouter_QueryLogs_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(QueryLogsRequest)
 	if err := dec(in); err != nil {
@@ -2166,6 +2206,10 @@ var MonoFSRouter_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _MonoFSRouter_ReadGuardianPath_Handler,
 		},
 		{
+			MethodName: "QueryServiceDiscovery",
+			Handler:    _MonoFSRouter_QueryServiceDiscovery_Handler,
+		},
+		{
 			MethodName: "QueryLogs",
 			Handler:    _MonoFSRouter_QueryLogs_Handler,
 		},
@@ -2351,6 +2395,7 @@ const (
 	MonoFS_StreamQueryMetrics_FullMethodName       = "/monofs.MonoFS/StreamQueryMetrics"
 	MonoFS_StreamQueryTraces_FullMethodName        = "/monofs.MonoFS/StreamQueryTraces"
 	MonoFS_StreamMetricSeries_FullMethodName       = "/monofs.MonoFS/StreamMetricSeries"
+	MonoFS_QueryServiceDiscovery_FullMethodName    = "/monofs.MonoFS/QueryServiceDiscovery"
 	MonoFS_QueryLogs_FullMethodName                = "/monofs.MonoFS/QueryLogs"
 	MonoFS_QueryMetrics_FullMethodName             = "/monofs.MonoFS/QueryMetrics"
 	MonoFS_QueryTraces_FullMethodName              = "/monofs.MonoFS/QueryTraces"
@@ -2421,6 +2466,10 @@ type MonoFSClient interface {
 	// StreamMetricSeries streams per-series metadata (name, labels, first/last
 	// sample time) from the chunk series index without scanning sample data.
 	StreamMetricSeries(ctx context.Context, in *QueryMetricsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[MetricSeriesItem], error)
+	// QueryServiceDiscovery returns the per-tenant service catalog from chunk
+	// manifests (services, partitions, signals, first/last seen). It never
+	// scans sample data.
+	QueryServiceDiscovery(ctx context.Context, in *ServiceDiscoveryRequest, opts ...grpc.CallOption) (*ServiceDiscoveryResponse, error)
 	QueryLogs(ctx context.Context, in *QueryLogsRequest, opts ...grpc.CallOption) (*QueryLogsResponse, error)
 	QueryMetrics(ctx context.Context, in *QueryMetricsRequest, opts ...grpc.CallOption) (*QueryMetricsResponse, error)
 	QueryTraces(ctx context.Context, in *QueryTracesRequest, opts ...grpc.CallOption) (*QueryTracesResponse, error)
@@ -2813,6 +2862,16 @@ func (c *monoFSClient) StreamMetricSeries(ctx context.Context, in *QueryMetricsR
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type MonoFS_StreamMetricSeriesClient = grpc.ServerStreamingClient[MetricSeriesItem]
 
+func (c *monoFSClient) QueryServiceDiscovery(ctx context.Context, in *ServiceDiscoveryRequest, opts ...grpc.CallOption) (*ServiceDiscoveryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ServiceDiscoveryResponse)
+	err := c.cc.Invoke(ctx, MonoFS_QueryServiceDiscovery_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *monoFSClient) QueryLogs(ctx context.Context, in *QueryLogsRequest, opts ...grpc.CallOption) (*QueryLogsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(QueryLogsResponse)
@@ -2980,6 +3039,10 @@ type MonoFSServer interface {
 	// StreamMetricSeries streams per-series metadata (name, labels, first/last
 	// sample time) from the chunk series index without scanning sample data.
 	StreamMetricSeries(*QueryMetricsRequest, grpc.ServerStreamingServer[MetricSeriesItem]) error
+	// QueryServiceDiscovery returns the per-tenant service catalog from chunk
+	// manifests (services, partitions, signals, first/last seen). It never
+	// scans sample data.
+	QueryServiceDiscovery(context.Context, *ServiceDiscoveryRequest) (*ServiceDiscoveryResponse, error)
 	QueryLogs(context.Context, *QueryLogsRequest) (*QueryLogsResponse, error)
 	QueryMetrics(context.Context, *QueryMetricsRequest) (*QueryMetricsResponse, error)
 	QueryTraces(context.Context, *QueryTracesRequest) (*QueryTracesResponse, error)
@@ -3095,6 +3158,9 @@ func (UnimplementedMonoFSServer) StreamQueryTraces(*QueryTracesRequest, grpc.Ser
 }
 func (UnimplementedMonoFSServer) StreamMetricSeries(*QueryMetricsRequest, grpc.ServerStreamingServer[MetricSeriesItem]) error {
 	return status.Error(codes.Unimplemented, "method StreamMetricSeries not implemented")
+}
+func (UnimplementedMonoFSServer) QueryServiceDiscovery(context.Context, *ServiceDiscoveryRequest) (*ServiceDiscoveryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method QueryServiceDiscovery not implemented")
 }
 func (UnimplementedMonoFSServer) QueryLogs(context.Context, *QueryLogsRequest) (*QueryLogsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method QueryLogs not implemented")
@@ -3630,6 +3696,24 @@ func _MonoFS_StreamMetricSeries_Handler(srv interface{}, stream grpc.ServerStrea
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type MonoFS_StreamMetricSeriesServer = grpc.ServerStreamingServer[MetricSeriesItem]
 
+func _MonoFS_QueryServiceDiscovery_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ServiceDiscoveryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MonoFSServer).QueryServiceDiscovery(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MonoFS_QueryServiceDiscovery_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MonoFSServer).QueryServiceDiscovery(ctx, req.(*ServiceDiscoveryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _MonoFS_QueryLogs_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(QueryLogsRequest)
 	if err := dec(in); err != nil {
@@ -3922,6 +4006,10 @@ var MonoFS_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetPredictorStats",
 			Handler:    _MonoFS_GetPredictorStats_Handler,
+		},
+		{
+			MethodName: "QueryServiceDiscovery",
+			Handler:    _MonoFS_QueryServiceDiscovery_Handler,
 		},
 		{
 			MethodName: "QueryLogs",

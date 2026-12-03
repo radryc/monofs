@@ -218,7 +218,11 @@ func (w *autoPushWorker) tryPush(workspaceID string) {
 
 	fetcherClient := w.pusher
 	if fetcherClient == nil {
-		fetcherClient = w.router.getFetcherClient()
+		// Assign only after the pointer check: storing a nil *fetcher.Client
+		// in the interface would make it non-nil and panic on the RPC call.
+		if client := w.router.getFetcherClient(); client != nil {
+			fetcherClient = client
+		}
 	}
 	if fetcherClient == nil {
 		w.recordFailure(workspaceID)

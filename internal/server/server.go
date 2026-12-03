@@ -547,17 +547,26 @@ func (s *Server) resolvePathToStorage(path string) (storageID, filePath string, 
 		// This handles repos ingested with displayPath like "google.golang.org/grpc"
 		// when user requests "google.golang.org/grpc@v1.75.0/file.go"
 		if strings.Contains(displayPath, "@") {
-			// Extract module path without version (e.g., "google.golang.org/grpc@v1.75.0" -> "google.golang.org/grpc")
-			atIdx := strings.LastIndex(displayPath, "@")
-			modulePathOnly := displayPath[:atIdx]
-			storageID, exists := s.lookupStorageID(modulePathOnly)
-			if exists {
-				// File path includes everything after the module path
-				var filePath string
-				if i < len(parts) {
-					filePath = strings.Join(parts[i:], "/")
+			// Locate the path segment that carries the version so the file path
+			// starts after it, even when the full request path was walked.
+			versioned := -1
+			for j := i - 1; j >= 0; j-- {
+				if strings.Contains(parts[j], "@") {
+					versioned = j
+					break
 				}
-				return storageID, filePath, true
+			}
+			if versioned >= 0 {
+				// Extract module path without version
+				// (e.g., "google.golang.org/grpc@v1.75.0" -> "google.golang.org/grpc").
+				atIdx := strings.LastIndex(parts[versioned], "@")
+				moduleParts := append([]string(nil), parts[:versioned]...)
+				moduleParts = append(moduleParts, parts[versioned][:atIdx])
+				modulePathOnly := strings.Join(moduleParts, "/")
+				storageID, exists := s.lookupStorageID(modulePathOnly)
+				if exists {
+					return storageID, strings.Join(parts[versioned+1:], "/"), true
+				}
 			}
 		}
 	}

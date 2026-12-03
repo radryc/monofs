@@ -299,6 +299,63 @@ func (b *sidecarBackend) StreamMetricSeries(ctx context.Context, query logengine
 	}
 }
 
+func (b *sidecarBackend) DiscoverServices(ctx context.Context, tenant string, from, to time.Time, signals []logengine.Signal) ([]logengine.DiscoveredService, bool, error) {
+	req := &pb.ServiceDiscoveryRequest{
+		Tenant:       tenant,
+		FromUnixNano: unixNanoOrZero(from),
+		ToUnixNano:   unixNanoOrZero(to),
+	}
+	for _, signal := range signals {
+		req.Signals = append(req.Signals, string(signal))
+	}
+	applyServiceDiscoveryScope(ctx, req)
+	resp, err := b.client.QueryServiceDiscovery(ctx, req)
+	if err != nil {
+		if b.fallback && shouldFallbackSidecar(err) {
+			if local, ok := b.DoctorBackend.(serviceDiscoveryBackend); ok {
+				b.logger.Warn("logquery sidecar service discovery unavailable, falling back to native scanner", "error", err)
+				return local.DiscoverServices(ctx, tenant, from, to, signals)
+			}
+		}
+		return nil, false, err
+	}
+	out := make([]logengine.DiscoveredService, 0, len(resp.GetServices()))
+	for _, service := range resp.GetServices() {
+		if service == nil || service.GetService() == "" {
+			continue
+		}
+		entry := logengine.DiscoveredService{
+			Service:         service.GetService(),
+			Partitions:      append([]string(nil), service.GetPartitions()...),
+			Signals:         append([]string(nil), service.GetSignals()...),
+			AssetType:       service.GetAssetType(),
+			IdentityKind:    service.GetIdentityKind(),
+			LogCount:        int(service.GetLogCount()),
+			ErrorCount:      int(service.GetErrorCount()),
+			TraceCount:      int(service.GetTraceCount()),
+			TraceErrorCount: int(service.GetTraceErrorCount()),
+			MetricSeries:    int(service.GetMetricSeriesCount()),
+		}
+		if value := service.GetFirstSeenUnixNano(); value > 0 {
+			entry.FirstSeen = time.Unix(0, value).UTC()
+		}
+		if value := service.GetLastSeenUnixNano(); value > 0 {
+			entry.LastSeen = time.Unix(0, value).UTC()
+		}
+		out = append(out, entry)
+	}
+	return out, !resp.GetPartial(), nil
+}
+
+func applyServiceDiscoveryScope(ctx context.Context, req *pb.ServiceDiscoveryRequest) {
+	scope, ok := logengine.QueryScopeFromContext(ctx)
+	if !ok || !scope.Restricted {
+		return
+	}
+	req.VisiblePartitions = append([]string(nil), scope.Partitions...)
+	req.VisiblePartitionsSet = true
+}
+
 func metricRequest(query logengine.MetricQuery, from, to time.Time) *pb.QueryMetricsRequest {
 	matchers := make([]*pb.MetricLabelMatcher, 0, len(query.LabelMatchers))
 	for _, matcher := range query.LabelMatchers {

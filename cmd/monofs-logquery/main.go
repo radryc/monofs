@@ -662,6 +662,69 @@ func (s *logQueryServer) StreamQueryTraces(req *pb.QueryTracesRequest, stream gr
 	return sender.flush()
 }
 
+func (s *logQueryServer) QueryServiceDiscovery(ctx context.Context, req *pb.ServiceDiscoveryRequest) (*pb.ServiceDiscoveryResponse, error) {
+	from, to := queryRange(req.GetFromUnixNano(), req.GetToUnixNano())
+	ctx = logQueryContext(ctx, req.GetVisiblePartitions(), req.GetVisiblePartitionsSet())
+	signals, err := serviceDiscoverySignals(req.GetSignals())
+	if err != nil {
+		return nil, err
+	}
+	services, complete, err := s.engine.DiscoverServices(ctx, req.GetTenant(), from, to, signals)
+	if err != nil {
+		return nil, queryStatusError("discover services failed", err)
+	}
+	resp := &pb.ServiceDiscoveryResponse{
+		Services: make([]*pb.DiscoveredService, 0, len(services)),
+		Partial:  !complete,
+	}
+	for _, service := range services {
+		resp.Services = append(resp.Services, &pb.DiscoveredService{
+			Service:           service.Service,
+			Partitions:        append([]string(nil), service.Partitions...),
+			Signals:           append([]string(nil), service.Signals...),
+			FirstSeenUnixNano: unixNanoOrZero(service.FirstSeen),
+			LastSeenUnixNano:  unixNanoOrZero(service.LastSeen),
+			AssetType:         service.AssetType,
+			IdentityKind:      service.IdentityKind,
+			LogCount:          int64(service.LogCount),
+			ErrorCount:        int64(service.ErrorCount),
+			TraceCount:        int64(service.TraceCount),
+			TraceErrorCount:   int64(service.TraceErrorCount),
+			MetricSeriesCount: int64(service.MetricSeries),
+		})
+	}
+	return resp, nil
+}
+
+func serviceDiscoverySignals(raw []string) ([]logengine.Signal, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	out := make([]logengine.Signal, 0, len(raw))
+	seen := make(map[string]struct{}, len(raw))
+	for _, value := range raw {
+		signal := logengine.Signal(strings.ToLower(strings.TrimSpace(value)))
+		switch signal {
+		case logengine.SignalLogs, logengine.SignalMetrics, logengine.SignalTraces:
+		default:
+			return nil, status.Errorf(codes.InvalidArgument, "unknown service discovery signal %q", value)
+		}
+		if _, ok := seen[string(signal)]; ok {
+			continue
+		}
+		seen[string(signal)] = struct{}{}
+		out = append(out, signal)
+	}
+	return out, nil
+}
+
+func unixNanoOrZero(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixNano()
+}
+
 func (s *logQueryServer) traceDiscovery(ctx context.Context, discovery, tag string, from, to time.Time) ([]string, error) {
 	switch discovery {
 	case "services":

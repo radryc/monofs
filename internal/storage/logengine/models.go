@@ -50,6 +50,7 @@ const MetricSchemaVersion = 3
 
 // LogRecord represents a single structured log entry.
 type LogRecord struct {
+	Tenant     string    `json:"tenant,omitempty"`
 	Timestamp  time.Time `json:"timestamp"`
 	Level      string    `json:"severity_text,omitempty"`
 	Service    string    `json:"service"`
@@ -63,6 +64,7 @@ type LogRecord struct {
 
 // MetricRecord represents a single metric data point.
 type MetricRecord struct {
+	Tenant     string
 	Timestamp  time.Time
 	StartTime  time.Time
 	Service    string
@@ -83,6 +85,7 @@ type MetricRecord struct {
 
 // SpanRecord represents a single trace span.
 type SpanRecord struct {
+	Tenant       string            `json:"tenant,omitempty"`
 	Timestamp    time.Time         `json:"start_time"`
 	EndTime      time.Time         `json:"end_time"`
 	TraceID      string            `json:"trace_id"`
@@ -94,18 +97,41 @@ type SpanRecord struct {
 	Attributes   map[string]string `json:"attributes,omitempty"`
 }
 
+// DiscoverySchemaVersion is the manifest service-discovery schema. Readers
+// ignore chunks written with a different version instead of guessing missing
+// fields.
+const DiscoverySchemaVersion = 1
+
+// ServiceManifestStats is the per-service presence summary stored in a chunk
+// manifest. It is intentionally aggregate-only: no labels or sample data.
+type ServiceManifestStats struct {
+	LogCount        int `json:"log_count,omitempty"`
+	ErrorCount      int `json:"error_count,omitempty"`
+	TraceCount      int `json:"trace_count,omitempty"`
+	TraceErrorCount int `json:"trace_error_count,omitempty"`
+	MetricSeries    int `json:"metric_series,omitempty"`
+}
+
 // ChunkManifest stores lightweight metadata for a single chunk.
 type ChunkManifest struct {
-	ChunkID           string              `json:"chunk_id"`
-	Signal            Signal              `json:"signal"`
-	MinTime           time.Time           `json:"min_time"`
-	MaxTime           time.Time           `json:"max_time"`
-	Services          []string            `json:"services,omitempty"`
-	Levels            []string            `json:"levels,omitempty"`
-	Partitions        []string            `json:"partitions,omitempty"`
-	LabelValues       map[string][]string `json:"label_values,omitempty"`
-	MetricNames       []string            `json:"metric_names,omitempty"`
-	MetricLabelValues map[string][]string `json:"metric_label_values,omitempty"`
+	ChunkID                string    `json:"chunk_id"`
+	Signal                 Signal    `json:"signal"`
+	MinTime                time.Time `json:"min_time"`
+	MaxTime                time.Time `json:"max_time"`
+	DiscoverySchemaVersion int       `json:"discovery_schema_version,omitempty"`
+	Tenant                 string    `json:"tenant,omitempty"`
+	Services               []string  `json:"services,omitempty"`
+	// ServicePartitions maps each service in this chunk to the partitions it
+	// was seen in, so discovery never has to associate all of a mixed chunk's
+	// partitions with every service.
+	ServicePartitions map[string][]string             `json:"service_partitions,omitempty"`
+	ServiceAssetTypes map[string]string               `json:"service_asset_types,omitempty"`
+	ServiceStats      map[string]ServiceManifestStats `json:"service_stats,omitempty"`
+	Levels            []string                        `json:"levels,omitempty"`
+	Partitions        []string                        `json:"partitions,omitempty"`
+	LabelValues       map[string][]string             `json:"label_values,omitempty"`
+	MetricNames       []string                        `json:"metric_names,omitempty"`
+	MetricLabelValues map[string][]string             `json:"metric_label_values,omitempty"`
 	// MetricLabelValuesTruncated means the per-chunk label dictionary was too
 	// large to include. Discovery must scan the series index for this chunk
 	// instead of treating the manifest as authoritative.

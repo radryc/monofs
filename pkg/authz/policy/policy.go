@@ -231,7 +231,12 @@ func (p *Policy) indexAWSBindings() {
 }
 
 // Bundle returns the underlying bundle.
-func (p *Policy) Bundle() Bundle { return p.bundle }
+func (p *Policy) Bundle() Bundle {
+	if p == nil {
+		return Bundle{}
+	}
+	return p.bundle
+}
 
 // Version returns the bundle version (content hash).
 func (p *Policy) Version() string {
