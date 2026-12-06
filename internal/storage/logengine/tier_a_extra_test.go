@@ -72,11 +72,13 @@ func TestMetricDiscoveryCacheTierA(t *testing.T) {
 	cache.now = func() time.Time { return now }
 	cache.maxEntries = 2
 	cache.put("a", []MetricRecord{{MetricName: "a"}})
+	now = now.Add(time.Second)
 	cache.put("b", []MetricRecord{{MetricName: "b"}})
 	if records, ok := cache.get("a"); !ok || len(records) != 1 {
 		t.Fatalf("cache get = %+v, %v", records, ok)
 	}
-	// Expired entries are dropped first.
+	// Expired entries are dropped first; make "a" unambiguously oldest.
+	now = now.Add(time.Second)
 	cache.put("c", []MetricRecord{{MetricName: "c"}})
 	if _, ok := cache.get("a"); ok {
 		t.Fatal("expected eviction of the oldest entry")
