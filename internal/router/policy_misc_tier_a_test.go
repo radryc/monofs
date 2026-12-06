@@ -130,7 +130,7 @@ func TestTierAQueryScopeAndFilters(t *testing.T) {
 		{"repo_id": "doctor/visible"},
 		{"repo_id": "team-a/hidden"},
 		{"other": true},
-	}, CurrentTopologyVersion: 3}
+	}, CurrentTopologyVersion: 3, AutoRefreshEnabled: true}
 
 	anonReq := httptest.NewRequest(http.MethodGet, "/api/repositories", nil)
 	filtered := r.filterRepositoriesData(anonReq, data)
@@ -140,11 +140,17 @@ func TestTierAQueryScopeAndFilters(t *testing.T) {
 	if filtered.CurrentTopologyVersion != 3 {
 		t.Fatal("topology version should be preserved")
 	}
+	if !filtered.AutoRefreshEnabled {
+		t.Fatal("auto-refresh flag should be preserved")
+	}
 
 	adminReq := httptest.NewRequest(http.MethodGet, "/api/repositories", nil).WithContext(adminCtx)
 	filtered = r.filterRepositoriesData(adminReq, data)
 	if len(filtered.Repositories) != 3 {
 		t.Fatalf("admin filtered repos = %d", len(filtered.Repositories))
+	}
+	if !filtered.AutoRefreshEnabled {
+		t.Fatal("auto-refresh flag should survive admin filtering")
 	}
 	if r.filterRepositoriesData(anonReq, nil) != nil {
 		t.Fatal("nil data should pass through")
