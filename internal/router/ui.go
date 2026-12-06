@@ -671,6 +671,11 @@ func (r *Router) mergePeerRepositories(req *http.Request, data *RepositoriesData
 		if authorization != "" {
 			peerReq.Header.Set("Authorization", authorization)
 		}
+		// Browser sessions use a cookie, not a bearer token. Forward it so a
+		// peer with access enforcement enabled can authorize the merge.
+		if cookie := strings.TrimSpace(req.Header.Get("Cookie")); cookie != "" {
+			peerReq.Header.Set("Cookie", cookie)
+		}
 		resp, err := http.DefaultClient.Do(peerReq)
 		if err != nil {
 			cancel()
@@ -708,8 +713,52 @@ func (r *Router) mergePeerRepositories(req *http.Request, data *RepositoriesData
 					local[key] = value
 				}
 			}
+			// Auto-refresh is sharded across routers. The repo row is served by
+			// every router, but the worker state lives only on the shard that
+			// owns the repository. Merge the peer's refresh trace so the UI
+			// does not render "not checked" for a repo that is actively probed
+			// by another router.
+			localRefresh, _ := local["refresh"].(map[string]any)
+			peerRefresh, _ := peerRepo["refresh"].(map[string]any)
+			if peerRefresh != nil {
+				local["refresh"] = mergeRefresh(localRefresh, peerRefresh)
+			}
 		}
 	}
+}
+
+// mergeRefresh combines a local repository's watcher trace with a peer
+// router's trace. The router that owns the auto-refresh shard is authoritative
+// for the probe timestamps and status; cumulative counters take the maximum.
+func mergeRefresh(local, peer map[string]any) map[string]any {
+	if local == nil {
+		return peer
+	}
+	if peer == nil {
+		return local
+	}
+	localProbe := int64Value(local["last_probed_at"])
+	peerProbe := int64Value(peer["last_probed_at"])
+	localStatus := strings.TrimSpace(fmt.Sprint(local["last_probe_status"]))
+	if peerProbe > localProbe || (localProbe == 0 && localStatus == "") {
+		for _, key := range []string{
+			"last_probed_at", "last_probe_status", "last_probe_error",
+			"last_change_at", "next_probe_at",
+		} {
+			if value, ok := peer[key]; ok {
+				local[key] = value
+			}
+		}
+	}
+	for _, key := range []string{"changes_total", "reingests_total"} {
+		if int64Value(peer[key]) > int64Value(local[key]) {
+			local[key] = peer[key]
+		}
+	}
+	if int64Value(local["next_probe_at"]) == 0 && int64Value(peer["next_probe_at"]) > 0 {
+		local["next_probe_at"] = peer["next_probe_at"]
+	}
+	return local
 }
 
 func (r *Router) handleRouters(w http.ResponseWriter, req *http.Request) {
