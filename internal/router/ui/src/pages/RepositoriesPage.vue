@@ -114,9 +114,15 @@ function probeBadgeClass(repo: Repository): string {
   return 'bg-slate-700/30 text-slate-400 border-slate-600/20'
 }
 
+function isWatchable(repo: Repository): boolean {
+  const url = (repo.repo_url || '').trim()
+  if (!repo.commit_hash || !url) return false
+  return /^(https?:\/\/|git@|ssh:\/\/|git:\/\/|file:\/\/)/.test(url)
+}
+
 function probeLabel(repo: Repository): string {
   const status = repo.refresh?.last_probe_status
-  if (!status) return 'not checked'
+  if (!status) return isWatchable(repo) ? 'not checked' : 'n/a'
   if (status === 'advanced') return 'changed'
   return status
 }
@@ -330,7 +336,7 @@ const inProgressRepos = computed(() => (data.value?.repositories ?? []).filter(r
                     <div>
                       <div class="text-slate-500 uppercase tracking-wider mb-1">WATCHER</div>
                       <div class="text-slate-300">
-                        {{ repo.refresh?.last_probe_status || 'not checked' }}
+                        {{ repo.refresh?.last_probe_status || (isWatchable(repo) ? 'not checked' : 'n/a') }}
                         <span v-if="repo.refresh?.last_probed_at" class="text-slate-500">
                           · {{ timeAgoUnix(repo.refresh.last_probed_at) }}
                         </span>
