@@ -269,6 +269,7 @@ func (r *Router) filterRepositoriesData(req *http.Request, data *RepositoriesDat
 	id, _ := authz.IdentityFromContext(req.Context())
 	out := &RepositoriesData{
 		CurrentTopologyVersion: data.CurrentTopologyVersion,
+		AutoRefreshEnabled:     data.AutoRefreshEnabled,
 		Repositories:           make([]map[string]interface{}, 0, len(data.Repositories)),
 	}
 	for _, repo := range data.Repositories {
