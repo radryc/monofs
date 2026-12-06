@@ -150,8 +150,12 @@ func (r *Router) handlePipelineRunTrigger(w http.ResponseWriter, req *http.Reque
 		return
 	}
 
+	snapshot, err := r.pipelineOrchestrator.GetRun(run.RunID)
+	if err != nil {
+		snapshot = run
+	}
 	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(pipelineRunToData(run))
+	json.NewEncoder(w).Encode(pipelineRunToData(snapshot))
 }
 
 func (r *Router) handlePipelineStats(w http.ResponseWriter, req *http.Request) {

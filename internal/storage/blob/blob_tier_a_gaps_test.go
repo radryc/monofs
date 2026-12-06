@@ -3,27 +3,25 @@ package blob
 import (
 	"bytes"
 	"context"
-	"log/slog"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-
 	"github.com/radryc/monofs/internal/storage"
 	"github.com/radryc/monofs/internal/storage/blob/layout"
 )
 
 func TestTierA_V2WritePackLocalErrors(t *testing.T) {
-	backend, _ := newV2Backend(t)
 	ctx := context.Background()
 	blobs := map[string][]byte{tierADigest("d"): []byte("data")}
 
 	// Pack directory cannot be created because "archives" is a file.
-	fileCache := *backend
+	fileCache, _ := newV2Backend(t)
 	fileCache.config.CacheDir = t.TempDir()
 	if err := os.WriteFile(filepath.Join(fileCache.config.CacheDir, "archives"), []byte("x"), 0644); err != nil {
 		t.Fatal(err)
@@ -33,7 +31,7 @@ func TestTierA_V2WritePackLocalErrors(t *testing.T) {
 	}
 
 	// Temp pack path is a directory.
-	tmpDir := *backend
+	tmpDir, _ := newV2Backend(t)
 	tmpDir.config.CacheDir = t.TempDir()
 	target := tmpDir.v2LocalPack("dd", "p")
 	if err := os.MkdirAll(target+".tmp", 0755); err != nil {
@@ -44,7 +42,7 @@ func TestTierA_V2WritePackLocalErrors(t *testing.T) {
 	}
 
 	// Rename target is a directory.
-	renameDir := *backend
+	renameDir, _ := newV2Backend(t)
 	renameDir.config.CacheDir = t.TempDir()
 	dest := renameDir.v2LocalPack("dd", "p")
 	if err := os.MkdirAll(filepath.Join(dest, "child"), 0755); err != nil {
@@ -55,7 +53,7 @@ func TestTierA_V2WritePackLocalErrors(t *testing.T) {
 	}
 
 	// Sidecar temp path is a directory.
-	sidecar := *backend
+	sidecar, _ := newV2Backend(t)
 	sidecar.config.CacheDir = t.TempDir()
 	sidecarPath := sidecar.v2LocalPack("dd", "p")
 	if err := os.MkdirAll(sidecarPath+archiveIndexSuffix+".tmp", 0755); err != nil {
@@ -856,10 +854,11 @@ func TestTierA_KeyGuardLoggerBranches(t *testing.T) {
 	if err := bb.verifyEncryptionKey(); err != nil {
 		t.Fatal(err)
 	}
-	other := *bb
+	other := NewBlobBackend()
+	other.SetLogger(slog.New(slog.DiscardHandler))
 	otherKey := make([]byte, 32)
 	otherKey[0] = 2
-	other.config.EncryptionKey = otherKey
+	other.config = storage.BackendConfig{CacheDir: bb.config.CacheDir, EncryptionKey: otherKey}
 	if err := other.verifyEncryptionKey(); err != nil {
 		t.Fatal(err)
 	}

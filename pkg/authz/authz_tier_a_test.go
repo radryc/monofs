@@ -396,11 +396,11 @@ func TestTierA_DiscoverEndpointsErrors(t *testing.T) {
 			_, _ = w.Write([]byte("not json"))
 		default:
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"authorization_endpoint":         srvURL(r) + "/authorize",
-				"token_endpoint":                 srvURL(r) + "/token",
-				"device_authorization_endpoint":  srvURL(r) + "/device",
-				"end_session_endpoint":           srvURL(r) + "/end",
-				"scopes_supported":               []string{"openid", "email"},
+				"authorization_endpoint":        srvURL(r) + "/authorize",
+				"token_endpoint":                srvURL(r) + "/token",
+				"device_authorization_endpoint": srvURL(r) + "/device",
+				"end_session_endpoint":          srvURL(r) + "/end",
+				"scopes_supported":              []string{"openid", "email"},
 			})
 		}
 	}))
@@ -752,10 +752,10 @@ func TestTierA_OIDCDiscoveryResolution(t *testing.T) {
 	defer jwksSrv.Close()
 
 	v := &OIDCVerifier{cfg: OIDCConfig{
-		Issuer:      disc.URL,
-		HTTPClient:  disc.Client(),
+		Issuer:          disc.URL,
+		HTTPClient:      disc.Client(),
 		RefreshInterval: time.Hour,
-		now:         time.Now,
+		now:             time.Now,
 	}}
 	ctx := context.Background()
 	url, err := v.resolveJWKSURL(ctx)

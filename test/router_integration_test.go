@@ -521,8 +521,11 @@ func TestNodeFailoverScenario(t *testing.T) {
 	r.StartHealthCheck()
 	defer r.Close()
 
-	// Wait for nodes to become healthy
-	time.Sleep(1 * time.Second)
+	// Wait for nodes to become healthy.
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && r.HealthyNodeCount() != 3 {
+		time.Sleep(50 * time.Millisecond)
+	}
 
 	t.Run("InitialHealthy", func(t *testing.T) {
 		if r.HealthyNodeCount() != 3 {
@@ -536,8 +539,11 @@ func TestNodeFailoverScenario(t *testing.T) {
 		grpcServers[1].Stop()
 		listeners[1].Close()
 
-		// Wait for health check to detect
-		time.Sleep(1 * time.Second)
+		// Wait for health check to detect the failure.
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) && r.HealthyNodeCount() != 2 {
+			time.Sleep(50 * time.Millisecond)
+		}
 
 		if r.HealthyNodeCount() != 2 {
 			t.Errorf("Expected 2 healthy nodes after failure, got %d", r.HealthyNodeCount())

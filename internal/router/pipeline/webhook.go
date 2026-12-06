@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 )
 
 type WebhookConfig struct {
@@ -16,6 +17,7 @@ type WebhookConfig struct {
 }
 
 type WebhookHandler struct {
+	mu           sync.RWMutex
 	orchestrator *Orchestrator
 	configs      map[string]*PipelineConfig
 	webhookCfg   WebhookConfig
@@ -62,7 +64,9 @@ func (h *WebhookHandler) loadPackageMeta() (*PackageMeta, error) {
 }
 
 func (h *WebhookHandler) RegisterPipeline(cfg *PipelineConfig) {
+	h.mu.Lock()
 	h.configs[cfg.Name] = cfg
+	h.mu.Unlock()
 }
 
 func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -194,7 +198,13 @@ func (h *WebhookHandler) processEvent(event WebhookEvent) {
 	}
 	affected := DetectAffectedPackages(meta, event.ChangedFiles)
 
+	h.mu.RLock()
+	configs := make([]*PipelineConfig, 0, len(h.configs))
 	for _, cfg := range h.configs {
+		configs = append(configs, cfg)
+	}
+	h.mu.RUnlock()
+	for _, cfg := range configs {
 		if cfg.MatchEvent(event) {
 			h.orchestrator.StartRun(cfg, event, affected)
 		}
@@ -410,7 +420,7 @@ type gitLabTagPushEvent struct {
 	Ref         string `json:"ref"`
 	CheckoutSHA string `json:"checkout_sha"`
 	UserName    string `json:"user_username"`
-	Project  struct {
+	Project     struct {
 		WebURL string `json:"web_url"`
 	} `json:"project"`
 }

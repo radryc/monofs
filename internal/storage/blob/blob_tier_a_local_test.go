@@ -265,8 +265,8 @@ func TestTierA_V2BatchWriterErrors(t *testing.T) {
 	if !writer.v2 {
 		t.Fatal("expected a v2 writer")
 	}
-	writer.AddBlob("", []byte("x"))                // invalid entry
-	writer.AddBlob(tierADigest("1"), nil)          // empty content
+	writer.AddBlob("", []byte("x"))       // invalid entry
+	writer.AddBlob(tierADigest("1"), nil) // empty content
 	if writer.result.Failed != 2 {
 		t.Fatalf("failed = %d", writer.result.Failed)
 	}

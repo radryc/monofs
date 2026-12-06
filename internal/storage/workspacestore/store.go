@@ -53,15 +53,9 @@ func New(cfg StoreConfig, logger *slog.Logger) (*Store, error) {
 		nextSeq:       1,
 	}
 
-	// Always start the compaction goroutine (it no-ops without a WAL) so Close
-	// can reliably wait for it regardless of configuration.
-	go func() {
-		defer close(s.done)
-		s.compactLoop()
-	}()
-
 	if cfg.StateDir == "" {
 		logger.Info("workspace state dir not configured, operating in memory-only mode")
+		s.startCompactLoop()
 		return s, nil
 	}
 
@@ -83,7 +77,17 @@ func New(cfg StoreConfig, logger *slog.Logger) (*Store, error) {
 		return nil, fmt.Errorf("recover workspace state: %w", err)
 	}
 
+	s.startCompactLoop()
 	return s, nil
+}
+
+// startCompactLoop starts the background compactor after the store is fully
+// initialized so it never races with WAL/checkpoint setup.
+func (s *Store) startCompactLoop() {
+	go func() {
+		defer close(s.done)
+		s.compactLoop()
+	}()
 }
 
 func (s *Store) UpsertJob(job *pb.WorkspaceSyncJob) error {
