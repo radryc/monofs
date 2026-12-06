@@ -39,17 +39,17 @@ func TestTierA_Load(t *testing.T) {
 
 func TestTierA_ParseErrors(t *testing.T) {
 	cases := map[string]string{
-		"invalid yaml":       "version: [",
-		"wrong version":      "version: 2\ndefault: deny\n",
-		"bad default":        "version: 1\ndefault: maybe\n",
-		"empty rule name":    "version: 1\ndefault: deny\nrules:\n  - effect: allow\n",
-		"bad rule effect":    "version: 1\ndefault: deny\nrules:\n  - name: r\n    effect: maybe\n",
-		"bad action":         "version: 1\ndefault: deny\nrules:\n  - name: r\n    effect: allow\n    match:\n      actions: [BOGUS]\n",
-		"bad push mode":      "version: 1\ndefault: deny\nrules:\n  - name: r\n    effect: allow\n    match:\n      push_modes: [bogus]\n",
-		"bad strategy":       "version: 1\ndefault: deny\nrules:\n  - name: r\n    effect: allow\n    match:\n      branch_strategies: [bogus]\n",
-		"bad not action":     "version: 1\ndefault: deny\nrules:\n  - name: r\n    effect: allow\n    match_not:\n      actions: [BOGUS]\n",
-		"bad not push mode":  "version: 1\ndefault: deny\nrules:\n  - name: r\n    effect: allow\n    match_not:\n      push_modes: [bogus]\n",
-		"bad not strategy":   "version: 1\ndefault: deny\nrules:\n  - name: r\n    effect: allow\n    match_not:\n      branch_strategies: [bogus]\n",
+		"invalid yaml":      "version: [",
+		"wrong version":     "version: 2\ndefault: deny\n",
+		"bad default":       "version: 1\ndefault: maybe\n",
+		"empty rule name":   "version: 1\ndefault: deny\nrules:\n  - effect: allow\n",
+		"bad rule effect":   "version: 1\ndefault: deny\nrules:\n  - name: r\n    effect: maybe\n",
+		"bad action":        "version: 1\ndefault: deny\nrules:\n  - name: r\n    effect: allow\n    match:\n      actions: [BOGUS]\n",
+		"bad push mode":     "version: 1\ndefault: deny\nrules:\n  - name: r\n    effect: allow\n    match:\n      push_modes: [bogus]\n",
+		"bad strategy":      "version: 1\ndefault: deny\nrules:\n  - name: r\n    effect: allow\n    match:\n      branch_strategies: [bogus]\n",
+		"bad not action":    "version: 1\ndefault: deny\nrules:\n  - name: r\n    effect: allow\n    match_not:\n      actions: [BOGUS]\n",
+		"bad not push mode": "version: 1\ndefault: deny\nrules:\n  - name: r\n    effect: allow\n    match_not:\n      push_modes: [bogus]\n",
+		"bad not strategy":  "version: 1\ndefault: deny\nrules:\n  - name: r\n    effect: allow\n    match_not:\n      branch_strategies: [bogus]\n",
 	}
 	for name, data := range cases {
 		t.Run(name, func(t *testing.T) {

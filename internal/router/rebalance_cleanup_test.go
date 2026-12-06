@@ -3,6 +3,7 @@ package router
 import (
 	"log/slog"
 	"os"
+	"sync/atomic"
 	"testing"
 
 	pb "github.com/radryc/monofs/api/proto"
@@ -11,9 +12,9 @@ import (
 // TestCleanupOldFileLocationsStreamsPlan verifies cleanup reads the temp move
 // plan and deletes exactly the recorded source copies.
 func TestCleanupOldFileLocationsStreamsPlan(t *testing.T) {
-	old := rebalanceCleanupGracePeriod
-	rebalanceCleanupGracePeriod = 0
-	defer func() { rebalanceCleanupGracePeriod = old }()
+	old := atomic.LoadInt64(&rebalanceCleanupGracePeriod)
+	atomic.StoreInt64(&rebalanceCleanupGracePeriod, 0)
+	defer atomic.StoreInt64(&rebalanceCleanupGracePeriod, old)
 
 	r := NewRouter(DefaultRouterConfig(), slog.New(slog.DiscardHandler))
 	defer r.Close()

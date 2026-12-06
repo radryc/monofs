@@ -585,7 +585,7 @@ func TestTierAFanoutQueryErrorsAndInvalidJSON(t *testing.T) {
 func TestTierACheckAllNodes(t *testing.T) {
 	nodes := startTierANodes(t, "node-a", "node-b", "node-c")
 	cfg := DefaultRouterConfig()
-	cfg.UnhealthyThreshold = time.Millisecond
+	cfg.UnhealthyThreshold = time.Minute
 	cfg.HealthProbeTimeout = time.Second
 	cfg.ReplicationFactor = 1
 	cfg.RebalanceDelay = time.Hour

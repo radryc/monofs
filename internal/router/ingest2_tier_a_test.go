@@ -3,6 +3,7 @@ package router
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -196,11 +197,16 @@ func TestTierAFanoutQueryBudgetDefaults(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
 	defer cancel()
 
-	var idx int
+	var (
+		mu  sync.Mutex
+		idx int
+	)
 	streams := []*tierAMockItemStream{{block: true}, {block: true}}
 	query := func(nodeCtx context.Context, _ pb.MonoFSClient) (grpcServerStreamingItem, error) {
+		mu.Lock()
 		stream := streams[idx%len(streams)]
 		idx++
+		mu.Unlock()
 		stream.ctx = nodeCtx
 		return stream, nil
 	}
@@ -216,10 +222,16 @@ func TestTierAFanoutQueryOpenErrors(t *testing.T) {
 	r, _, cleanup := newTierANodeRouter(t, DefaultRouterConfig(), nodes...)
 	defer cleanup()
 
-	var idx int
+	var (
+		mu  sync.Mutex
+		idx int
+	)
 	query := func(ctx context.Context, _ pb.MonoFSClient) (grpcServerStreamingItem, error) {
+		mu.Lock()
 		idx++
-		if idx == 1 {
+		n := idx
+		mu.Unlock()
+		if n == 1 {
 			return nil, errors.New("open failed")
 		}
 		return &tierAMockItemStream{ctx: ctx, items: []*pb.QueryResultItem{tierAItem("2026-01-05T00:00:00Z")}}, nil
@@ -229,16 +241,27 @@ func TestTierAFanoutQueryOpenErrors(t *testing.T) {
 	}
 
 	// Nil items and empty records are skipped.
-	var handled int
+	var (
+		handledMu sync.Mutex
+		handled   int
+	)
 	idx = 0
 	query = func(ctx context.Context, _ pb.MonoFSClient) (grpcServerStreamingItem, error) {
+		mu.Lock()
 		idx++
-		if idx == 1 {
+		n := idx
+		mu.Unlock()
+		if n == 1 {
 			return &tierAMockItemStream{ctx: ctx}, nil
 		}
 		return &tierAMockItemStream{ctx: ctx, items: []*pb.QueryResultItem{{}, tierAItem("2026-01-06T00:00:00Z")}}, nil
 	}
-	if err := r.fanoutQueryItems(context.Background(), 0, "empty items", query, func(*pb.QueryResultItem) error { handled++; return nil }); err != nil {
+	if err := r.fanoutQueryItems(context.Background(), 0, "empty items", query, func(*pb.QueryResultItem) error {
+		handledMu.Lock()
+		handled++
+		handledMu.Unlock()
+		return nil
+	}); err != nil {
 		t.Fatalf("empty item fan-out: %v", err)
 	}
 }

@@ -445,12 +445,12 @@ func TestTierA_InitializeS3AgainstFake(t *testing.T) {
 		EncryptionKey: key,
 		StorageType:   storage.StorageTypeS3,
 		Cloud: storage.CloudStorageConfig{
-			S3Bucket:        "init-bucket",
-			S3Region:        "us-east-1",
-			S3Endpoint:      srv.URL,
-			S3AccessKeyID:   "key",
+			S3Bucket:          "init-bucket",
+			S3Region:          "us-east-1",
+			S3Endpoint:        srv.URL,
+			S3AccessKeyID:     "key",
 			S3SecretAccessKey: "secret",
-			S3UsePathStyle:  true,
+			S3UsePathStyle:    true,
 		},
 	})
 	if err != nil {
@@ -461,9 +461,7 @@ func TestTierA_InitializeS3AgainstFake(t *testing.T) {
 		t.Fatalf("S3 initialization incomplete: %+v", backend)
 	}
 
-	// Storing a blob goes through the S3 v2 object store when layout v2 is on.
-	backend.layoutMode = "v2"
-	backend.uploadArchiveFunc = backend.uploadArchiveToS3
+	// Storing a blob goes through the S3 v2 object store (the default layout).
 	id := tierADigest("a")
 	if err := backend.StoreBlob(id, []byte("s3-blob")); err != nil {
 		t.Fatalf("StoreBlob over S3: %v", err)
@@ -553,4 +551,3 @@ func TestTierA_S3ReplayBackfill(t *testing.T) {
 		t.Fatal("backfill did not upload the sidecar")
 	}
 }
-

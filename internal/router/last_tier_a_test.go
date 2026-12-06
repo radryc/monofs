@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -67,8 +68,13 @@ func TestTierAFanoutQueryDirectBranches(t *testing.T) {
 	defer cleanup()
 
 	queryFor := func(streams ...*tierAMockItemStream) func(context.Context, pb.MonoFSClient) (grpc.ServerStreamingClient[pb.QueryResultItem], error) {
-		var idx int
+		var (
+			mu  sync.Mutex
+			idx int
+		)
 		return func(ctx context.Context, _ pb.MonoFSClient) (grpc.ServerStreamingClient[pb.QueryResultItem], error) {
+			mu.Lock()
+			defer mu.Unlock()
 			if idx >= len(streams) {
 				return nil, errors.New("no more streams")
 			}

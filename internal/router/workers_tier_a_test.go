@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,9 +16,9 @@ import (
 // --- rebalance full path -------------------------------------------------
 
 func TestTierARebalanceRepositoryFullPath(t *testing.T) {
-	oldGrace := rebalanceCleanupGracePeriod
-	rebalanceCleanupGracePeriod = 0
-	defer func() { rebalanceCleanupGracePeriod = oldGrace }()
+	oldGrace := atomic.LoadInt64(&rebalanceCleanupGracePeriod)
+	atomic.StoreInt64(&rebalanceCleanupGracePeriod, 0)
+	defer atomic.StoreInt64(&rebalanceCleanupGracePeriod, oldGrace)
 
 	nodes := startTierANodes(t, "node-a", "node-b")
 	storageID := "repo-rebalance"

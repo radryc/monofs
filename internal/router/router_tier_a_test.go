@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -626,9 +627,9 @@ func TestTierACheckAndRecoverNode(t *testing.T) {
 // --- failover cache ------------------------------------------------------
 
 func TestTierACleanupOldFileLocations(t *testing.T) {
-	old := rebalanceCleanupGracePeriod
-	rebalanceCleanupGracePeriod = 0
-	defer func() { rebalanceCleanupGracePeriod = old }()
+	old := atomic.LoadInt64(&rebalanceCleanupGracePeriod)
+	atomic.StoreInt64(&rebalanceCleanupGracePeriod, 0)
+	defer atomic.StoreInt64(&rebalanceCleanupGracePeriod, old)
 
 	nodes := startTierANodes(t, "source", "target")
 	r, byID, cleanup := newTierANodeRouter(t, DefaultRouterConfig(), nodes...)

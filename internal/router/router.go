@@ -4584,9 +4584,9 @@ func (r *Router) rebalanceRepository(storageID string) {
 }
 
 // rebalanceCleanupGracePeriod is how long source copies are retained after the
-// topology switch before cleanup deletes them. A variable (not const) so tests
-// can shorten it.
-var rebalanceCleanupGracePeriod = 5 * time.Minute
+// topology switch before cleanup deletes them. Atomic so a background cleanup
+// goroutine can read it while tests shorten it.
+var rebalanceCleanupGracePeriod int64 = int64(5 * time.Minute)
 
 // rebalanceMoveEntry records one file that was copied to a new owner and must
 // be deleted from its old owner after the grace period.
@@ -4639,7 +4639,7 @@ func (r *Router) cleanupOldFileLocations(storageID string, plan *rebalanceMovePl
 	defer plan.remove()
 
 	// Wait for the dual-active / grace period so clients refresh routing.
-	gracePeriod := rebalanceCleanupGracePeriod
+	gracePeriod := time.Duration(atomic.LoadInt64(&rebalanceCleanupGracePeriod))
 	if gracePeriod > 0 {
 		time.Sleep(gracePeriod)
 	}

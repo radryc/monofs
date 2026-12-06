@@ -478,7 +478,7 @@ func (o *Orchestrator) notifyRunFinished(run *PipelineRun) {
 	cloned := cloneRun(run)
 	o.mu.RUnlock()
 
-	go fn(&cloned)
+	go fn(cloned)
 }
 
 func isTerminalRunState(state RunState) bool {
@@ -594,16 +594,7 @@ func (o *Orchestrator) CancelRun(runID string) error {
 	return nil
 }
 
-// cloneRun returns a shallow copy of run with a copied Jobs map.
-func cloneRun(run *PipelineRun) PipelineRun {
-	cloned := *run
-	cloned.Jobs = make(map[string]*JobStatus, len(run.Jobs))
-	for k, v := range run.Jobs {
-		vc := *v
-		cloned.Jobs[k] = &vc
-	}
-	return cloned
-}
+// cloneRun returns a snapshot of run with copied Jobs and Affected slices.
 
 func (o *Orchestrator) cancelRunLocked(run *PipelineRun) {
 	run.State = RunCancelled
@@ -624,13 +615,21 @@ func (o *Orchestrator) GetRun(runID string) (*PipelineRun, error) {
 	if !ok {
 		return nil, fmt.Errorf("run not found: %s", runID)
 	}
+	return cloneRun(run), nil
+}
+
+func cloneRun(run *PipelineRun) *PipelineRun {
+	if run == nil {
+		return nil
+	}
 	cloned := *run
+	cloned.Affected = append([]string(nil), run.Affected...)
 	cloned.Jobs = make(map[string]*JobStatus, len(run.Jobs))
 	for k, v := range run.Jobs {
 		vc := *v
 		cloned.Jobs[k] = &vc
 	}
-	return &cloned, nil
+	return &cloned
 }
 
 func (o *Orchestrator) ListRuns(pipelineName string, limit int) []*PipelineRun {
@@ -641,7 +640,7 @@ func (o *Orchestrator) ListRuns(pipelineName string, limit int) []*PipelineRun {
 	for i := len(o.runHistory) - 1; i >= 0; i-- {
 		run := o.runHistory[i]
 		if pipelineName == "" || run.PipelineName == pipelineName {
-			result = append(result, run)
+			result = append(result, cloneRun(run))
 			if len(result) >= limit {
 				break
 			}

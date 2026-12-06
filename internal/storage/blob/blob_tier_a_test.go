@@ -147,12 +147,12 @@ func TestTierA_V2WritePackValidation(t *testing.T) {
 	if _, err := backend.v2WritePack(ctx, "aa", "p", nil); err == nil {
 		t.Fatal("empty pack should fail")
 	}
-	noPipeline := *backend
+	noPipeline, _ := newV2Backend(t)
 	noPipeline.pipeline = nil
 	if _, err := noPipeline.v2WritePack(ctx, "aa", "p", map[string][]byte{"aa": {1}}); err == nil {
 		t.Fatal("nil pipeline should fail")
 	}
-	noUpload := *backend
+	noUpload, _ := newV2Backend(t)
 	noUpload.uploadArchiveFunc = nil
 	if _, err := noUpload.v2WritePack(ctx, "aa", "p", map[string][]byte{"aa": {1}}); err == nil {
 		t.Fatal("nil upload should fail")
@@ -161,7 +161,7 @@ func TestTierA_V2WritePackValidation(t *testing.T) {
 		t.Fatal("invalid entry should fail")
 	}
 
-	uploadErr := *backend
+	uploadErr, _ := newV2Backend(t)
 	uploadErr.uploadArchiveFunc = func(context.Context, string) error { return errors.New("upload down") }
 	if _, err := uploadErr.v2WritePack(ctx, "ab", "p2", map[string][]byte{tierADigest("b"): {1}}); err == nil {
 		t.Fatal("upload failure should fail")
@@ -246,21 +246,21 @@ func TestTierA_V2StoreBlobAndAddPackErrors(t *testing.T) {
 	_ = etag
 
 	// CAS always conflicted: addV2Pack exhausts retries.
-	conflict := *backend
-	conflict.v2Objects = &conflictStore{memV2Store: backend.v2Objects.(*memV2Store)}
+	conflict, conflictMem := newV2Backend(t)
+	conflict.v2Objects = &conflictStore{memV2Store: conflictMem}
 	if err := conflict.addV2Pack(ctx, "ff", layout.PackRef{ID: "x", Sealed: true}); err == nil {
 		t.Fatal("exhausted CAS should fail")
 	}
 
 	// A non-conflict CAS error is returned immediately.
-	bad := *backend
+	bad, _ := newV2Backend(t)
 	bad.v2Objects = &errGetV2Store{memV2Store: newMemV2Store(), putErr: errors.New("put down")}
 	if err := bad.addV2Pack(ctx, "11", layout.PackRef{ID: "x", Sealed: true}); err == nil {
 		t.Fatal("non-conflict CAS error should fail")
 	}
 
 	// A read error aborts immediately.
-	readBad := *backend
+	readBad, _ := newV2Backend(t)
 	readBad.v2Objects = &errGetV2Store{memV2Store: newMemV2Store(), getErr: errors.New("get down")}
 	if err := readBad.addV2Pack(ctx, "22", layout.PackRef{ID: "x", Sealed: true}); err == nil {
 		t.Fatal("read error should fail")
@@ -283,7 +283,7 @@ func TestTierA_V2FindBlobBranches(t *testing.T) {
 		t.Fatalf("read-disabled v2FindBlob = %+v, %v, %v", ref, ok, err)
 	}
 
-	backend, mem := newV2Backend(t)
+	backend, _ := newV2Backend(t)
 	if _, ok, err := backend.v2FindBlob(ctx, "not-a-digest"); ok || err != nil {
 		t.Fatalf("invalid digest = %v, %v", ok, err)
 	}
@@ -292,8 +292,8 @@ func TestTierA_V2FindBlobBranches(t *testing.T) {
 	}
 
 	// Manifest read errors are returned.
-	bad := *backend
-	bad.v2Objects = &errGetV2Store{memV2Store: mem, getErr: errors.New("get down")}
+	bad, _ := newV2Backend(t)
+	bad.v2Objects = &errGetV2Store{memV2Store: newMemV2Store(), getErr: errors.New("get down")}
 	if _, _, err := bad.v2FindBlob(ctx, tierADigest("8")); err == nil {
 		t.Fatal("manifest read error should surface")
 	}
@@ -463,8 +463,8 @@ func TestTierA_RewriteAndDeletePack(t *testing.T) {
 	}
 
 	// Object-store delete errors are surfaced, not-found is ignored.
-	delBad := *backend
-	delBad.v2Objects = &errGetV2Store{memV2Store: mem, delErr: errors.New("delete down")}
+	delBad, _ := newV2Backend(t)
+	delBad.v2Objects = &errGetV2Store{memV2Store: newMemV2Store(), delErr: errors.New("delete down")}
 	if err := delBad.DeletePack(ctx, shard, "missing"); err == nil {
 		t.Fatal("delete error should surface")
 	}
@@ -492,7 +492,7 @@ func TestTierA_V2EnsureLocalPackAndCounts(t *testing.T) {
 		t.Fatalf("v2EnsureLocalPack = %q, %v", got, err)
 	}
 	// A download failure surfaces.
-	bad := *backend
+	bad, _ := newV2Backend(t)
 	bad.openCloudReader = func(string) (io.ReadCloser, error) { return nil, errors.New("no cloud") }
 	if _, err := bad.v2EnsureLocalPack(ctx, shard, "missing"); err == nil {
 		t.Fatal("download failure should surface")
@@ -503,7 +503,7 @@ func TestTierA_V2EnsureLocalPackAndCounts(t *testing.T) {
 		t.Fatalf("v2Counts = %d packs, %d manifests", packs, manifests)
 	}
 	// A cache dir with no v2 tree reports no packs.
-	empty := *backend
+	empty, _ := newV2Backend(t)
 	empty.config.CacheDir = t.TempDir()
 	if packs, _ := empty.v2Counts(); packs != 0 {
 		t.Fatalf("empty v2Counts packs = %d", packs)
@@ -973,10 +973,10 @@ func TestTierA_KeyGuardLocal(t *testing.T) {
 	}
 
 	// A different key becomes pending until confirmed.
-	other := *bb
+	other := NewBlobBackend()
 	otherKey := make([]byte, 32)
 	otherKey[0] = 1
-	other.config.EncryptionKey = otherKey
+	other.config = storage.BackendConfig{CacheDir: bb.config.CacheDir, EncryptionKey: otherKey}
 	if err := other.verifyEncryptionKey(); err != nil {
 		t.Fatal(err)
 	}
