@@ -598,17 +598,22 @@ func (r *Router) handleStatus(w http.ResponseWriter, req *http.Request) {
 }
 
 func (r *Router) handleRepositoriesList(w http.ResponseWriter, req *http.Request) {
-	// Serve cached data when fresh to keep UI responsive under load
+	// Peer-merge requests must return this router's own state so the caller
+	// can merge it. Do not serve or populate the merged cache for them.
+	peerMerge := req.Header.Get("X-MonoFS-Peer-Merge") != ""
+	// Serve cached data when fresh to keep UI responsive under load.
 	const cacheTTL = 3 * time.Second
-	r.repoCacheMu.RLock()
-	if r.repoCache != nil && time.Since(r.repoCacheAt) < cacheTTL {
-		data := r.filterRepositoriesData(req, r.repoCache)
+	if !peerMerge {
+		r.repoCacheMu.RLock()
+		if r.repoCache != nil && time.Since(r.repoCacheAt) < cacheTTL {
+			data := r.filterRepositoriesData(req, r.repoCache)
+			r.repoCacheMu.RUnlock()
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(data)
+			return
+		}
 		r.repoCacheMu.RUnlock()
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(data)
-		return
 	}
-	r.repoCacheMu.RUnlock()
 
 	// Request data via channel (non-blocking, handled by separate goroutine)
 	data, err := r.sendUIRequest(UIRequestRepositories, 5*time.Second)
@@ -623,11 +628,13 @@ func (r *Router) handleRepositoriesList(w http.ResponseWriter, req *http.Request
 	}
 
 	if repos, ok := data.(*RepositoriesData); ok {
-		r.mergePeerRepositories(req, repos)
-		r.repoCacheMu.Lock()
-		r.repoCache = repos
-		r.repoCacheAt = time.Now()
-		r.repoCacheMu.Unlock()
+		if !peerMerge {
+			r.mergePeerRepositories(req, repos)
+			r.repoCacheMu.Lock()
+			r.repoCache = repos
+			r.repoCacheAt = time.Now()
+			r.repoCacheMu.Unlock()
+		}
 		data = r.filterRepositoriesData(req, repos)
 	}
 
