@@ -18,11 +18,15 @@ import (
 	"time"
 
 	pb "github.com/radryc/monofs/api/proto"
+	"github.com/radryc/monofs/internal/commitstore"
 	"github.com/radryc/monofs/internal/fetcher"
+	"github.com/radryc/monofs/internal/packer"
+	"github.com/radryc/monofs/internal/pqcrypto"
 	"github.com/radryc/monofs/internal/router/guardian"
 	"github.com/radryc/monofs/internal/router/mergerequest"
 	"github.com/radryc/monofs/internal/router/pipeline"
 	"github.com/radryc/monofs/internal/router/workspacepolicy"
+	"github.com/radryc/monofs/internal/sequencer"
 	"github.com/radryc/monofs/internal/sharding"
 	"github.com/radryc/monofs/internal/sqlfederation"
 	"github.com/radryc/monofs/internal/storage/workspacestore"
@@ -55,8 +59,29 @@ type RouterConfig struct {
 	ServerDiagnostics   map[string]string // Optional explicit diagnostics addresses for servers: nodeID -> addr
 	RegistryDiagnostics string            // Optional explicit diagnostics address for registry
 	EncryptionKey       []byte            // 32-byte ChaCha20-Poly1305 key for packager archives
-	GuardianStateDir    string            // Optional directory for persistent Guardian router state
-	WorkspaceStateDir   string            // Optional directory for persistent workspace job state (Phase 1)
+	// PQVerifier verifies hybrid Ed25519 + ML-DSA-65 source-commit signatures.
+	// When nil, signatures are not verified (migration mode).
+	PQVerifier *pqcrypto.Verifier
+	// PQRequireCommitSignature rejects unsigned source pushes. Enable after
+	// every client has a signing key configured.
+	PQRequireCommitSignature bool
+	// SequencerEnabled starts the commit sequencer for source pushes. It
+	// assigns durable generations and enforces OCC conflict detection.
+	SequencerEnabled bool
+	// SequencerStateDir is the Pebble directory for durable heads/commits.
+	SequencerStateDir string
+	// SequencerApplyNamespace materializes coalesced deltas onto server nodes
+	// via IngestFileBatch/DeleteFile. When false, the sequencer still assigns
+	// generations but does not advance a materialized namespace.
+	SequencerApplyNamespace bool
+	// SequencerMaxTrackedPaths bounds the per-(repo, branch) OCC index.
+	SequencerMaxTrackedPaths int
+	// SequencerMaxTrackedPathsTotal is the process-wide soft memory budget.
+	SequencerMaxTrackedPathsTotal int64
+	// SequencerGroupCommitLinger is the group-commit window.
+	SequencerGroupCommitLinger time.Duration
+	GuardianStateDir           string // Optional directory for persistent Guardian router state
+	WorkspaceStateDir          string // Optional directory for persistent workspace job state (Phase 1)
 
 	// Guardian version store backend.
 	//   local: router-local Pebble store (default, single-router)
@@ -261,6 +286,12 @@ type Router struct {
 	routersCacheMu sync.RWMutex
 	routersCache   *RoutersData
 	routersCacheAt time.Time
+
+	// Commit sequencer (optional, enabled by SequencerEnabled).
+	sequencer      *sequencer.Sequencer
+	packer         *packer.Packer
+	sequencerStore *commitstore.Store
+	sequencerClose sync.Once
 
 	// Search service integration
 	searchMu     sync.RWMutex
@@ -689,6 +720,9 @@ func NewRouter(cfg RouterConfig, logger *slog.Logger) *Router {
 	r.searchTokenValue.Store(strings.TrimSpace(cfg.SearchToken))
 	r.version.Store(1)
 	r.namespaceGeneration.Store(1)
+	if cfg.SequencerEnabled {
+		r.initSequencer(logger)
+	}
 
 	return r
 }
@@ -3331,6 +3365,7 @@ func (r *Router) Close() error {
 		if r.workspaceJobStore != nil {
 			r.workspaceJobStore.Close()
 		}
+		r.closeSequencer()
 
 		// Close search connection.
 		r.searchMu.Lock()

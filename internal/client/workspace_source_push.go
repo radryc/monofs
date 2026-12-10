@@ -114,6 +114,26 @@ func normalizeSourceCommitBundleForPush(bundle *workspacebundle.SourceCommitBund
 		return nil, fmt.Errorf("source commit bundle is required")
 	}
 
+	// A signed bundle must be forwarded byte-for-byte at the field level:
+	// trimming or defaulting any signed value after signing would invalidate
+	// the signature. The signer normalised these fields before signing.
+	if bundle.Signature != nil {
+		signed := &workspacebundle.SourceCommitBundle{
+			WorkspaceID:   bundle.WorkspaceID,
+			PrincipalID:   bundle.PrincipalID,
+			LogicalBranch: bundle.LogicalBranch,
+			Commits:       append([]workspacebundle.SourceCommit(nil), bundle.Commits...),
+			Signature:     bundle.Signature,
+		}
+		if strings.TrimSpace(signed.WorkspaceID) == "" {
+			return nil, fmt.Errorf("signed source commit bundle is missing workspace_id")
+		}
+		if err := signed.Validate(); err != nil {
+			return nil, err
+		}
+		return signed, nil
+	}
+
 	normalized := &workspacebundle.SourceCommitBundle{
 		WorkspaceID:   strings.TrimSpace(bundle.WorkspaceID),
 		PrincipalID:   strings.TrimSpace(bundle.PrincipalID),

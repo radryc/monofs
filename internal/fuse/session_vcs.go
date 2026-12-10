@@ -34,12 +34,16 @@ type LocalCommitOperation struct {
 // LocalCommitRepository groups operations for one repository inside a local
 // virtual commit.
 type LocalCommitRepository struct {
-	StorageID   string                 `json:"storage_id"`
-	DisplayPath string                 `json:"display_path"`
-	RepoURL     string                 `json:"repo_url,omitempty"`
-	Branch      string                 `json:"branch,omitempty"`
-	BaseCommit  string                 `json:"base_commit,omitempty"`
-	Operations  []LocalCommitOperation `json:"operations,omitempty"`
+	StorageID   string `json:"storage_id"`
+	DisplayPath string `json:"display_path"`
+	RepoURL     string `json:"repo_url,omitempty"`
+	Branch      string `json:"branch,omitempty"`
+	BaseCommit  string `json:"base_commit,omitempty"`
+	// BaseGeneration is the sequencer head this commit was based on at push
+	// time; Generation is assigned by the router after acceptance.
+	BaseGeneration uint64                 `json:"base_generation,omitempty"`
+	Generation     uint64                 `json:"generation,omitempty"`
+	Operations     []LocalCommitOperation `json:"operations,omitempty"`
 }
 
 // LocalVirtualCommit is a session-local commit that has not necessarily been
@@ -62,14 +66,18 @@ type LocalVirtualCommit struct {
 // SessionBranchMapping records the actual remote branch assigned to a logical
 // branch for one repository and principal.
 type SessionBranchMapping struct {
-	PrincipalID      string    `json:"principal_id"`
-	LogicalBranch    string    `json:"logical_branch"`
-	StorageID        string    `json:"storage_id"`
-	DisplayPath      string    `json:"display_path,omitempty"`
-	OriginalBranch   string    `json:"original_branch,omitempty"`
-	ActualBranch     string    `json:"actual_branch"`
-	LastPushedCommit string    `json:"last_pushed_commit,omitempty"`
-	CreatedAt        time.Time `json:"created_at"`
+	PrincipalID      string `json:"principal_id"`
+	LogicalBranch    string `json:"logical_branch"`
+	StorageID        string `json:"storage_id"`
+	DisplayPath      string `json:"display_path,omitempty"`
+	OriginalBranch   string `json:"original_branch,omitempty"`
+	ActualBranch     string `json:"actual_branch"`
+	LastPushedCommit string `json:"last_pushed_commit,omitempty"`
+	// LastPushedGeneration is the sequencer generation assigned to the last
+	// accepted push for this mapping. It is sent as BaseGeneration on the next
+	// push so the router can detect stale bases.
+	LastPushedGeneration uint64    `json:"last_pushed_generation,omitempty"`
+	CreatedAt            time.Time `json:"created_at"`
 }
 
 // SessionConflict records an unresolved 3-way merge conflict produced by

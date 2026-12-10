@@ -804,6 +804,9 @@ message WorkspaceSyncRepositoryResult {
     int32 local_commit_index = 13;
     string pull_request_url = 14;
     bool pull_request_created = 15;
+    // generation is the sequencer generation assigned to this repository
+    // commit. Clients persist it as the base for the next commit.
+    uint64 generation = 16;
 }
 
 message WorkspaceSyncJob {

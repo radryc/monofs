@@ -29,6 +29,24 @@ overlay with cluster content (read-your-writes); writes land in the overlay and
 are committed/pushed with the normal `add`/`commit`/`push` flow. The JSON
 socket verbs are also usable directly by non-Go clients.
 
+### Read-only kernel client
+
+`monofs-kmod` serves the cluster namespace from the kernel through the router's
+optional native TCP gateway, without FUSE or `/dev/fuse`. It is read-only by
+design. For a writable local workspace the helper can layer overlayfs on top;
+the upper is untracked scratch, so use the FUSE/headless client when changes
+must be committed or pushed:
+
+```bash
+sudo make build-kmod
+sudo scripts/mount-monofs-kmod.sh --mount=/mnt/mono \
+  --gateway=127.0.0.1:9091 --auth-token="$MONOFS_TOKEN" \
+  --upper=/var/lib/monofs/overlay-upper
+```
+
+See [docs/native-kmod.md](docs/native-kmod.md) for gateway setup, protocol
+details, TTL/reconnect semantics, and limitations.
+
 ## Documentation
 
 The documentation in this repository is derived from the source code and is
@@ -42,6 +60,7 @@ updated with the code.
 | [docs/security-architecture.md](docs/security-architecture.md) | Assets, threat model, trust boundaries, controls, telemetry encryption |
 | [docs/duckdb-logquery.md](docs/duckdb-logquery.md) | DuckDB sidecar, SQL views, limits, ClickHouse parity |
 | [docs/blob-layout-v2.md](docs/blob-layout-v2.md) | Content-addressed sharded blob pack layout v2, manifest CAS, compaction |
+| [docs/native-kmod.md](docs/native-kmod.md) | Read-only kernel client, native gateway protocol, overlayfs workspace recipe |
 
 ## Repository map
 
@@ -61,7 +80,7 @@ internal/worker/      pipeline worker and executor
 pkg/audit/            hash-chained audit WAL, emitter, ClickHouse audit.events sink
 pkg/authz/            identity, OIDC, policy, grants, OWNERS/CODEOWNERS
 pkg/display/          presentation-only display-key mapping
-monofs-kmod/          out-of-tree kernel client for the native protocol
+monofs-kmod/          out-of-tree read-only kernel client for the native protocol
 ```
 
 ## Build

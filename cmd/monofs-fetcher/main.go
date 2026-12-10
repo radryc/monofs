@@ -41,6 +41,7 @@ import (
 
 	"github.com/radryc/monofs/internal/diagnostics"
 	"github.com/radryc/monofs/internal/fetcher"
+	"github.com/radryc/monofs/internal/pqcrypto"
 	"github.com/radryc/monofs/internal/storage"
 	"github.com/radryc/monofs/internal/storage/blob"
 	"github.com/radryc/monofs/internal/storage/blob/layout"
@@ -128,6 +129,8 @@ func main() {
 	cacheAgeHours := flag.Int("cache-age-hours", 0, "Max age for cached repos before eviction")
 	prefetchWorkers := flag.Int("prefetch-workers", 0, "Number of background prefetch workers")
 	encryptionKeyHex := flag.String("encryption-key", "", "32-byte hex-encoded encryption key for packager archives")
+	pqKEMKeyFile := flag.String("pq-kem-key-file", strings.TrimSpace(os.Getenv("MONOFS_PQ_KEM_KEY_FILE")), "Path to an X25519+ML-KEM-768 private key used to unwrap the at-rest DEK")
+	pqWrappedDEKFile := flag.String("pq-wrapped-dek-file", strings.TrimSpace(os.Getenv("MONOFS_PQ_WRAPPED_DEK_FILE")), "Path to the ML-KEM-wrapped 32-byte at-rest DEK")
 	enableGit := flag.Bool("enable-git", false, "Enable optional Git backend")
 	diagnosticsAddr := flag.String("diagnostics-addr", ":9201", "Listen address for Prometheus /metrics (pprof only when MONOFS_DIAGNOSTICS_PPROF=true; empty disables)")
 	logLevel := flag.String("log-level", "", "Log level (debug, info, warn, error)")
@@ -224,11 +227,29 @@ func main() {
 		cfg.PrefetchWorkers = *prefetchWorkers
 	}
 	encryptionKeySource := "config-file"
-	if *encryptionKeyHex != "" {
+	explicitKey := strings.TrimSpace(*encryptionKeyHex) != ""
+	pqKeyFile := strings.TrimSpace(*pqKEMKeyFile)
+	pqDEKFile := strings.TrimSpace(*pqWrappedDEKFile)
+	pqKeyJSON := strings.TrimSpace(os.Getenv("MONOFS_PQ_KEM_KEY_JSON"))
+	pqDEKB64 := strings.TrimSpace(os.Getenv("MONOFS_PQ_WRAPPED_DEK_B64"))
+	pqConfigured := pqKeyFile != "" || pqDEKFile != "" || pqKeyJSON != "" || pqDEKB64 != ""
+	switch {
+	case explicitKey:
 		cfg.EncryptionKey = *encryptionKeyHex
 		encryptionKeySource = "cli-flag"
-	}
-	if os.Getenv("MONOFS_ENCRYPTION_KEY") != "" {
+	case pqConfigured:
+		// Post-quantum at-rest key transport: the 32-byte archive key is
+		// unwrapped in memory from an ML-KEM-768 envelope instead of being
+		// supplied as plaintext.
+		dek, err := pqcrypto.ResolveDEK(pqKeyFile, pqDEKFile, pqKeyJSON, pqDEKB64)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "failed to unwrap at-rest DEK: %v\n", err)
+			os.Exit(1)
+		}
+		cfg.EncryptionKey = hex.EncodeToString(dek)
+		encryptionKeySource = "pq-mlkem-wrapped-dek"
+	case os.Getenv("MONOFS_ENCRYPTION_KEY") != "":
+		cfg.EncryptionKey = os.Getenv("MONOFS_ENCRYPTION_KEY")
 		encryptionKeySource = "env-MONOFS_ENCRYPTION_KEY"
 	}
 	if *enableGit {

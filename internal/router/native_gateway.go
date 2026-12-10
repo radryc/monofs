@@ -7,8 +7,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"net"
-	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -32,7 +32,36 @@ type nativeGatewaySession struct {
 	pathByObject map[nativeproto.ObjectID]string
 	objectByPath map[string]nativeproto.ObjectID
 	pathByHandle map[uint64]string
+
+	// Negotiated cache policy (milliseconds).
+	entryTTLMS uint32
+	attrTTLMS  uint32
+	dirTTLMS   uint32
+	routeTTLMS uint32
+
+	generation uint64
+
+	// dirCache avoids re-reading a whole directory from every node for each
+	// page of a paginated ReadDir. It is only read and written by the
+	// connection's serve goroutine.
+	dirCache        map[string]nativeDirCacheEntry
+	dirCacheEntries int
 }
+
+type nativeDirCacheEntry struct {
+	generation uint64
+	expires    time.Time
+	entries    []*pb.DirEntry
+}
+
+const (
+	// A kernel mount can observe millions of paths. Cap the per-session
+	// object/path map; when it fills, drop it and let the deterministic
+	// path->object-ID check rebind paths on demand. Modern clients always send
+	// the path, so this only forces legacy clients to remount.
+	maxSessionPaths   = 1 << 16
+	maxSessionHandles = 1 << 16
+)
 
 func NewNativeGateway(r *Router, logger *slog.Logger) *NativeGateway {
 	if logger == nil {
@@ -179,9 +208,11 @@ func (g *NativeGateway) handleHello(body []byte) ([]byte, uint32, uint64) {
 
 	resp := nativeproto.HelloResponse{
 		SelectedVersion: nativeproto.Version1,
-		ServerCaps:      nativeproto.CapabilityRouteTTLs | nativeproto.CapabilityStatFS,
-		MaxFrameBytes:   nativeproto.MaxFrameBytes,
-		MaxReadBytes:    nativeproto.MaxReadBytes,
+		ServerCaps: nativeproto.CapabilityRouteTTLs |
+			nativeproto.CapabilityStatFS |
+			nativeproto.CapabilityPathFallback,
+		MaxFrameBytes: nativeproto.MaxFrameBytes,
+		MaxReadBytes:  nativeproto.MaxReadBytes,
 	}
 	return nativeproto.EncodeHelloResponse(resp), nativeproto.StatusOK, g.currentGeneration()
 }
@@ -193,6 +224,11 @@ func (g *NativeGateway) handleMount(ctx context.Context, body []byte) ([]byte, u
 	}
 	if !g.mountTokenValid(req.AuthToken) {
 		return nil, nativeproto.StatusAuth, 0, g.currentGeneration()
+	}
+	if unknown := req.MountFlags & ^(nativeproto.MountFlagReadOnly |
+		nativeproto.MountFlagOverlayWrites |
+		nativeproto.MountFlagDebug); unknown != 0 {
+		return nil, nativeproto.StatusInvalidRequest, 0, g.currentGeneration()
 	}
 
 	info, err := g.router.NativeMountInfo(ctx)
@@ -217,7 +253,7 @@ func (g *NativeGateway) handleMount(ctx context.Context, body []byte) ([]byte, u
 }
 
 func (g *NativeGateway) handleLookup(ctx context.Context, session *nativeGatewaySession, sessionID uint64, body []byte) ([]byte, uint32, uint64) {
-	if session == nil || session.id != sessionID {
+	if !session.valid(sessionID) {
 		return nil, nativeproto.StatusStaleNamespace, g.currentGeneration()
 	}
 
@@ -225,28 +261,26 @@ func (g *NativeGateway) handleLookup(ctx context.Context, session *nativeGateway
 	if err != nil {
 		return nil, nativeproto.StatusInvalidRequest, g.currentGeneration()
 	}
-	if req.Name == "" || strings.Contains(req.Name, "/") {
+	if err := nativeproto.ValidateName(req.Name); err != nil {
 		return nil, nativeproto.StatusInvalidRequest, g.currentGeneration()
 	}
 
-	parentPath, ok := session.pathForObject(req.ParentObjectID)
+	parentPath, ok := session.resolvePath(req.ParentObjectID, req.ParentPath)
 	if !ok {
 		return nil, nativeproto.StatusStaleNamespace, g.currentGeneration()
 	}
 
-	path := req.Name
-	if parentPath != "" {
-		path = parentPath + "/" + req.Name
-	}
+	path := nativeproto.JoinPath(parentPath, req.Name)
 
 	lookup, generation, err := g.router.NativeLookup(ctx, path)
 	if err != nil {
 		return nil, mapErrorStatus(err), uint64(generation)
 	}
+	session.generation = uint64(generation)
 
 	resp := nativeproto.LookupResponse{
 		Found:      lookup.GetFound(),
-		EntryTTLMS: durationMS(DefaultNativeTTLConfig().EntryTTL),
+		EntryTTLMS: session.entryTTLMS,
 	}
 	if lookup.GetFound() {
 		objectID := session.bindPath(path)
@@ -263,7 +297,7 @@ func (g *NativeGateway) handleLookup(ctx context.Context, session *nativeGateway
 }
 
 func (g *NativeGateway) handleGetAttr(ctx context.Context, session *nativeGatewaySession, sessionID uint64, body []byte) ([]byte, uint32, uint64) {
-	if session == nil || session.id != sessionID {
+	if !session.valid(sessionID) {
 		return nil, nativeproto.StatusStaleNamespace, g.currentGeneration()
 	}
 
@@ -272,7 +306,7 @@ func (g *NativeGateway) handleGetAttr(ctx context.Context, session *nativeGatewa
 		return nil, nativeproto.StatusInvalidRequest, g.currentGeneration()
 	}
 
-	path, ok := session.pathForObject(req.ObjectID)
+	path, ok := session.resolvePath(req.ObjectID, req.Path)
 	if !ok {
 		return nil, nativeproto.StatusStaleNamespace, g.currentGeneration()
 	}
@@ -281,10 +315,11 @@ func (g *NativeGateway) handleGetAttr(ctx context.Context, session *nativeGatewa
 	if err != nil {
 		return nil, mapErrorStatus(err), uint64(generation)
 	}
+	session.generation = uint64(generation)
 
 	resp := nativeproto.GetAttrResponse{
 		Found:     attr.GetFound(),
-		AttrTTLMS: durationMS(DefaultNativeTTLConfig().AttrTTL),
+		AttrTTLMS: session.attrTTLMS,
 	}
 	if attr.GetFound() {
 		resp.Attr = attrFromGetAttr(attr)
@@ -294,7 +329,7 @@ func (g *NativeGateway) handleGetAttr(ctx context.Context, session *nativeGatewa
 }
 
 func (g *NativeGateway) handleReadDir(ctx context.Context, session *nativeGatewaySession, sessionID uint64, body []byte) ([]byte, uint32, uint64) {
-	if session == nil || session.id != sessionID {
+	if !session.valid(sessionID) {
 		return nil, nativeproto.StatusStaleNamespace, g.currentGeneration()
 	}
 
@@ -303,42 +338,68 @@ func (g *NativeGateway) handleReadDir(ctx context.Context, session *nativeGatewa
 		return nil, nativeproto.StatusInvalidRequest, g.currentGeneration()
 	}
 
-	path, ok := session.pathForObject(req.DirObjectID)
+	path, ok := session.resolvePath(req.DirObjectID, req.Path)
 	if !ok {
 		return nil, nativeproto.StatusStaleNamespace, g.currentGeneration()
 	}
 
-	entries, generation, err := g.router.NativeReadDir(ctx, path)
+	entries, generation, err := session.dirEntries(ctx, g.router, path)
 	if err != nil {
 		return nil, mapErrorStatus(err), uint64(generation)
 	}
 
 	start := int(req.Cookie)
-	if start < 0 || start > len(entries) {
+	if req.Cookie > uint64(len(entries)) || start < 0 {
 		start = len(entries)
 	}
+
 	limit := len(entries) - start
+	if limit > int(nativeproto.MaxDirEntries) {
+		limit = int(nativeproto.MaxDirEntries)
+	}
 	if req.MaxEntries > 0 && int(req.MaxEntries) < limit {
 		limit = int(req.MaxEntries)
 	}
 
+	// Bound the encoded body as well: a directory with very long names can
+	// exceed the frame limit even when the entry count is small.
+	encodedBytes := uint64(0)
+	if limit > 0 {
+		encodedBytes = 4 + 8 + 1 + 4 // header fields of ReadDirResponse
+	}
+	consumed := 0
 	outEntries := make([]nativeproto.DirEntry, 0, limit)
 	for _, entry := range entries[start : start+limit] {
-		childPath := entry.GetName()
-		if path != "" {
-			childPath = path + "/" + entry.GetName()
+		// Never let a malformed backend name become a path component in the
+		// session object map. Fail the page rather than silently skipping an
+		// entry: a skipped entry would make the client's position/cookie
+		// arithmetic ambiguous across a partial getdents() buffer.
+		if err := nativeproto.ValidateName(entry.GetName()); err != nil {
+			return nil, nativeproto.StatusBackendIO, uint64(generation)
 		}
+		entryBytes := uint64(4 + len(entry.GetName()) + 16 + 8 + 4)
+		if req.MaxBytes > 0 && encodedBytes+entryBytes > uint64(req.MaxBytes) && len(outEntries) > 0 {
+			break
+		}
+		if encodedBytes+entryBytes > uint64(nativeproto.MaxFrameBytes) {
+			if len(outEntries) == 0 {
+				return nil, nativeproto.StatusInvalidRequest, uint64(generation)
+			}
+			break
+		}
+		encodedBytes += entryBytes
+		consumed++
 		outEntries = append(outEntries, nativeproto.DirEntry{
 			Name:     entry.GetName(),
-			ObjectID: session.bindPath(childPath),
+			ObjectID: session.bindPath(nativeproto.JoinPath(path, entry.GetName())),
 			Ino:      entry.GetIno(),
 			Mode:     entry.GetMode(),
 		})
 	}
 
-	nextCookie := uint64(start + len(outEntries))
+	nextCookie := uint64(start + consumed)
 	resp := nativeproto.ReadDirResponse{
-		DirTTLMS:   durationMS(DefaultNativeTTLConfig().DirTTL),
+		DirTTLMS:   session.dirTTLMS,
 		NextCookie: nextCookie,
 		EOF:        nextCookie >= uint64(len(entries)),
 		Entries:    outEntries,
@@ -348,7 +409,7 @@ func (g *NativeGateway) handleReadDir(ctx context.Context, session *nativeGatewa
 }
 
 func (g *NativeGateway) handleStatFS(ctx context.Context, session *nativeGatewaySession, sessionID uint64) ([]byte, uint32, uint64) {
-	if session == nil || session.id != sessionID {
+	if !session.valid(sessionID) {
 		return nil, nativeproto.StatusStaleNamespace, g.currentGeneration()
 	}
 
@@ -373,7 +434,7 @@ func (g *NativeGateway) handleStatFS(ctx context.Context, session *nativeGateway
 func (g *NativeGateway) handleOpenRead(ctx context.Context, session *nativeGatewaySession, sessionID uint64, body []byte) ([]byte, uint32, uint64) {
 	generation := g.currentGeneration()
 
-	if session == nil || session.id != sessionID {
+	if !session.valid(sessionID) {
 		return nil, nativeproto.StatusStaleNamespace, generation
 	}
 
@@ -382,7 +443,7 @@ func (g *NativeGateway) handleOpenRead(ctx context.Context, session *nativeGatew
 		return nil, nativeproto.StatusInvalidRequest, generation
 	}
 
-	path, ok := session.pathForObject(req.ObjectID)
+	path, ok := session.resolvePath(req.ObjectID, req.Path)
 	if !ok {
 		return nil, nativeproto.StatusStaleNamespace, generation
 	}
@@ -392,6 +453,7 @@ func (g *NativeGateway) handleOpenRead(ctx context.Context, session *nativeGatew
 	if err != nil {
 		return nil, mapErrorStatus(err), generation
 	}
+	session.generation = generation
 	if !attr.GetFound() {
 		return nil, nativeproto.StatusNotFound, generation
 	}
@@ -399,11 +461,14 @@ func (g *NativeGateway) handleOpenRead(ctx context.Context, session *nativeGatew
 		return nil, nativeproto.StatusIsDir, generation
 	}
 
-	handleID := session.bindHandle(path)
+	handleID, ok := session.bindHandle(path)
+	if !ok {
+		return nil, nativeproto.StatusUnavailable, generation
+	}
 	resp := nativeproto.OpenReadResponse{
 		HandleID:   handleID,
 		Attr:       attrFromGetAttr(attr),
-		RouteTTLMS: durationMS(DefaultNativeTTLConfig().RouteTTL),
+		RouteTTLMS: session.routeTTLMS,
 	}
 	return nativeproto.EncodeOpenReadResponse(resp), nativeproto.StatusOK, generation
 }
@@ -411,7 +476,7 @@ func (g *NativeGateway) handleOpenRead(ctx context.Context, session *nativeGatew
 func (g *NativeGateway) handleRead(ctx context.Context, session *nativeGatewaySession, sessionID uint64, body []byte) ([]byte, uint32, uint64) {
 	generation := g.currentGeneration()
 
-	if session == nil || session.id != sessionID {
+	if !session.valid(sessionID) {
 		return nil, nativeproto.StatusStaleNamespace, generation
 	}
 
@@ -419,26 +484,44 @@ func (g *NativeGateway) handleRead(ctx context.Context, session *nativeGatewaySe
 	if err != nil {
 		return nil, nativeproto.StatusInvalidRequest, generation
 	}
+	if req.Length > nativeproto.MaxReadBytes || req.Offset > math.MaxInt64 {
+		return nil, nativeproto.StatusInvalidRequest, generation
+	}
 
 	path, ok := session.pathForHandle(req.HandleID)
 	if !ok {
-		return nil, nativeproto.StatusStaleNamespace, generation
+		// Handles do not survive a gateway restart. Accept a non-empty path
+		// that this session has already bound (the client re-issues OpenRead
+		// before retrying), but never an arbitrary unbound path.
+		if req.Path == "" {
+			return nil, nativeproto.StatusStaleNamespace, generation
+		}
+		if _, bound := session.objectByPath[req.Path]; !bound {
+			return nil, nativeproto.StatusStaleNamespace, generation
+		}
+		path = req.Path
 	}
 
-	data, err := g.router.NativeRead(ctx, path, int64(req.Offset), int64(req.Length))
-	if err != nil {
-		return nil, mapErrorStatus(err), generation
+	var data []byte
+	if req.Length > 0 {
+		data, err = g.router.NativeRead(ctx, path, int64(req.Offset), int64(req.Length))
+		if err != nil {
+			return nil, mapErrorStatus(err), generation
+		}
+		if uint32(len(data)) > req.Length {
+			data = data[:req.Length]
+		}
 	}
 
 	resp := nativeproto.ReadResponse{
-		EOF:  req.Length == 0 || len(data) < int(req.Length),
+		EOF:  req.Length == 0 || uint32(len(data)) < req.Length,
 		Data: data,
 	}
 	return nativeproto.EncodeReadResponse(resp), nativeproto.StatusOK, generation
 }
 
 func (g *NativeGateway) handleClose(session *nativeGatewaySession, sessionID uint64, body []byte) ([]byte, uint32, uint64) {
-	if session == nil || session.id != sessionID {
+	if !session.valid(sessionID) {
 		return nil, nativeproto.StatusStaleNamespace, g.currentGeneration()
 	}
 
@@ -446,16 +529,25 @@ func (g *NativeGateway) handleClose(session *nativeGatewaySession, sessionID uin
 	if err != nil {
 		return nil, nativeproto.StatusInvalidRequest, g.currentGeneration()
 	}
+	// Close is idempotent: a handle may already be gone after a reconnect.
 	session.releaseHandle(req.HandleID)
 	return nil, nativeproto.StatusOK, g.currentGeneration()
 }
 
 func (g *NativeGateway) newSession(id uint64) *nativeGatewaySession {
+	defaults := DefaultNativeTTLConfig()
 	return &nativeGatewaySession{
 		id:           id,
 		pathByObject: make(map[nativeproto.ObjectID]string),
 		objectByPath: make(map[string]nativeproto.ObjectID),
 		pathByHandle: make(map[uint64]string),
+
+		entryTTLMS: durationMS(defaults.EntryTTL),
+		attrTTLMS:  durationMS(defaults.AttrTTL),
+		dirTTLMS:   durationMS(defaults.DirTTL),
+		routeTTLMS: durationMS(defaults.RouteTTL),
+
+		dirCache: make(map[string]nativeDirCacheEntry),
 	}
 }
 
@@ -464,14 +556,101 @@ func (g *NativeGateway) populateMountSession(session *nativeGatewaySession, body
 	if err != nil {
 		return err
 	}
+	if resp.EntryTTLMS > 0 {
+		session.entryTTLMS = resp.EntryTTLMS
+	}
+	if resp.AttrTTLMS > 0 {
+		session.attrTTLMS = resp.AttrTTLMS
+	}
+	if resp.DirTTLMS > 0 {
+		session.dirTTLMS = resp.DirTTLMS
+	}
+	if resp.RouteTTLMS > 0 {
+		session.routeTTLMS = resp.RouteTTLMS
+	}
+	session.generation = resp.NamespaceGeneration
 	session.pathByObject[resp.RootObjectID] = ""
 	session.objectByPath[""] = resp.RootObjectID
 	return nil
 }
 
+func (s *nativeGatewaySession) valid(sessionID uint64) bool {
+	return s != nil && s.id != 0 && s.id == sessionID
+}
+
+// resolvePath maps a request's object ID to its current-session path. When the
+// object ID is unknown (for example after a gateway restart) and the client
+// supplied a path, the path is accepted only if its deterministic object ID
+// matches the claimed one. That keeps object IDs meaningful and blocks
+// arbitrary path injection by a client that only knows a random ID.
+func (s *nativeGatewaySession) resolvePath(objectID nativeproto.ObjectID, path string) (string, bool) {
+	if resolved, ok := s.pathByObject[objectID]; ok {
+		return resolved, true
+	}
+	if err := nativeproto.ValidatePath(path); err != nil {
+		return "", false
+	}
+	if objectID != pathObjectID(path) {
+		return "", false
+	}
+	s.bindPath(path)
+	return path, true
+}
+
+// dirEntries returns a directory listing, reusing a short-lived per-session
+// cache so paginated ReadDir does not re-fetch the full namespace listing for
+// every page.
+func (s *nativeGatewaySession) dirEntries(ctx context.Context, r *Router, path string) ([]*pb.DirEntry, int64, error) {
+	if cached, ok := s.dirCache[path]; ok && cached.generation == s.generation && time.Now().Before(cached.expires) {
+		return cached.entries, int64(cached.generation), nil
+	}
+
+	entries, generation, err := r.NativeReadDir(ctx, path)
+	if err != nil {
+		return nil, generation, err
+	}
+	s.generation = uint64(generation)
+
+	// Very large directories are served from the router but are not worth
+	// pinning per connection.
+	if len(entries) > 65536 {
+		return entries, generation, nil
+	}
+	if old, exists := s.dirCache[path]; exists {
+		s.dirCacheEntries -= len(old.entries)
+		delete(s.dirCache, path)
+	}
+	if len(s.dirCache) >= 128 || s.dirCacheEntries+len(entries) > 262144 {
+		s.dirCache = make(map[string]nativeDirCacheEntry)
+		s.dirCacheEntries = 0
+	}
+	ttl := time.Duration(s.dirTTLMS) * time.Millisecond
+	if ttl <= 0 {
+		ttl = DefaultNativeTTLConfig().DirTTL
+	}
+	s.dirCache[path] = nativeDirCacheEntry{
+		generation: uint64(generation),
+		expires:    time.Now().Add(ttl),
+		entries:    entries,
+	}
+	s.dirCacheEntries += len(entries)
+	return entries, generation, nil
+}
+
 func (s *nativeGatewaySession) bindPath(path string) nativeproto.ObjectID {
 	if objectID, exists := s.objectByPath[path]; exists {
 		return objectID
+	}
+
+	if len(s.objectByPath) >= maxSessionPaths {
+		/*
+		 * Keep gateway memory bounded. The path fallback in resolvePath
+		 * rebuilds entries lazily for clients that send paths; a legacy
+		 * client that only sends object IDs will see StaleNamespace and must
+		 * remount.
+		 */
+		s.objectByPath = make(map[string]nativeproto.ObjectID)
+		s.pathByObject = make(map[nativeproto.ObjectID]string)
 	}
 
 	objectID := pathObjectID(path)
@@ -480,15 +659,13 @@ func (s *nativeGatewaySession) bindPath(path string) nativeproto.ObjectID {
 	return objectID
 }
 
-func (s *nativeGatewaySession) pathForObject(objectID nativeproto.ObjectID) (string, bool) {
-	path, ok := s.pathByObject[objectID]
-	return path, ok
-}
-
-func (s *nativeGatewaySession) bindHandle(path string) uint64 {
+func (s *nativeGatewaySession) bindHandle(path string) (uint64, bool) {
+	if len(s.pathByHandle) >= maxSessionHandles {
+		return 0, false
+	}
 	s.nextHandle++
 	s.pathByHandle[s.nextHandle] = path
-	return s.nextHandle
+	return s.nextHandle, true
 }
 
 func (s *nativeGatewaySession) pathForHandle(handleID uint64) (string, bool) {
@@ -508,11 +685,18 @@ func pathObjectID(path string) nativeproto.ObjectID {
 }
 
 func attrFromLookup(resp *pb.LookupResponse) nativeproto.Attr {
+	nlink := uint32(1)
+	if resp.GetMode()&uint32(syscall.S_IFMT) == uint32(syscall.S_IFDIR) {
+		nlink = 2
+	}
 	return nativeproto.Attr{
 		Ino:   resp.GetIno(),
 		Mode:  resp.GetMode(),
 		Size:  resp.GetSize(),
 		Mtime: resp.GetMtime(),
+		Atime: resp.GetMtime(),
+		Ctime: resp.GetMtime(),
+		Nlink: nlink,
 	}
 }
 

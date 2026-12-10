@@ -1,6 +1,7 @@
 package router
 
 import (
+	"context"
 	"log/slog"
 	"net"
 	"syscall"
@@ -358,6 +359,111 @@ func TestNativeGatewayOpenReadReadAndClose(t *testing.T) {
 	_ = listener.Close()
 	if err := <-errCh; err != nil {
 		t.Fatalf("gateway serve error = %v", err)
+	}
+}
+
+func TestNativeGatewayRejectsDotNames(t *testing.T) {
+	gw, _, session, cleanup := newTierANativeGateway(t)
+	defer cleanup()
+
+	hdr := nativeproto.Header{Opcode: nativeproto.OpcodeLookup, SessionID: session.id}
+	for _, name := range []string{"", ".", "..", "a/b", "bad\x00name"} {
+		_, status, _, _ := gw.dispatchFrame(context.Background(), session, hdr,
+			nativeproto.EncodeLookupRequest(nativeproto.LookupRequest{
+				ParentObjectID: pathObjectID(""),
+				Name:           name,
+			}))
+		if status != nativeproto.StatusInvalidRequest {
+			t.Fatalf("lookup name %q status = %d, want InvalidRequest", name, status)
+		}
+	}
+}
+
+func TestNativeGatewayEnforcesReadLimit(t *testing.T) {
+	gw, _, session, cleanup := newTierANativeGateway(t)
+	defer cleanup()
+
+	hdr := nativeproto.Header{Opcode: nativeproto.OpcodeRead, SessionID: session.id}
+	_, status, _, _ := gw.dispatchFrame(context.Background(), session, hdr,
+		nativeproto.EncodeReadRequest(nativeproto.ReadRequest{
+			HandleID: 1,
+			Length:   nativeproto.MaxReadBytes + 1,
+		}))
+	if status != nativeproto.StatusInvalidRequest {
+		t.Fatalf("oversized read status = %d, want InvalidRequest", status)
+	}
+}
+
+func TestNativeGatewayPathFallbackRebindsAfterReconnect(t *testing.T) {
+	gw, node, _, cleanup := newTierANativeGateway(t)
+	defer cleanup()
+
+	filePath := "github.com/acme/repo/file.txt"
+	node.attrs[filePath] = &pb.GetAttrResponse{
+		Found: true, Ino: 11, Mode: 0o644, Size: 5, Nlink: 1,
+	}
+
+	// A fresh session emulates the gateway restarting: no object IDs are
+	// bound yet, so the client must be able to recover using the path.
+	session := gw.newSession(42)
+	if err := gw.populateMountSession(session, nativeproto.EncodeMountResponse(nativeproto.MountResponse{
+		RootObjectID: pathObjectID(""),
+	})); err != nil {
+		t.Fatalf("populate mount session: %v", err)
+	}
+
+	hdr := nativeproto.Header{Opcode: nativeproto.OpcodeGetAttr, SessionID: session.id}
+	body, status, _, _ := gw.dispatchFrame(context.Background(), session, hdr,
+		nativeproto.EncodeGetAttrRequest(nativeproto.GetAttrRequest{
+			ObjectID: pathObjectID(filePath),
+			Path:     filePath,
+		}))
+	if status != nativeproto.StatusOK {
+		t.Fatalf("getattr fallback status = %d", status)
+	}
+	resp, err := nativeproto.DecodeGetAttrResponse(body)
+	if err != nil || !resp.Found || resp.Attr.Size != 5 {
+		t.Fatalf("getattr fallback resp = %+v err=%v", resp, err)
+	}
+
+	// The path must match the claimed object ID; arbitrary path injection is
+	// rejected even though the object ID itself is deterministic.
+	_, status, _, _ = gw.dispatchFrame(context.Background(), session,
+		nativeproto.Header{Opcode: nativeproto.OpcodeGetAttr, SessionID: session.id},
+		nativeproto.EncodeGetAttrRequest(nativeproto.GetAttrRequest{
+			ObjectID: pathObjectID("some/other/file"),
+			Path:     filePath,
+		}))
+	if status != nativeproto.StatusStaleNamespace {
+		t.Fatalf("mismatched path status = %d, want StaleNamespace", status)
+	}
+}
+
+func TestNativeGatewayReadDirHonorsMaxBytes(t *testing.T) {
+	gw, node, session, cleanup := newTierANativeGateway(t)
+	defer cleanup()
+
+	dirPath := "dir"
+	node.dirEntries[dirPath] = []*pb.DirEntry{
+		{Name: "a", Ino: 1},
+		{Name: "b", Ino: 2},
+	}
+	dirID := session.bindPath(dirPath)
+	hdr := nativeproto.Header{Opcode: nativeproto.OpcodeReadDir, SessionID: session.id}
+	body, status, _, _ := gw.dispatchFrame(context.Background(), session, hdr,
+		nativeproto.EncodeReadDirRequest(nativeproto.ReadDirRequest{
+			DirObjectID: dirID,
+			MaxBytes:    60,
+		}))
+	if status != nativeproto.StatusOK {
+		t.Fatalf("readdir status = %d", status)
+	}
+	resp, err := nativeproto.DecodeReadDirResponse(body)
+	if err != nil {
+		t.Fatalf("DecodeReadDirResponse: %v", err)
+	}
+	if len(resp.Entries) != 1 || resp.EOF {
+		t.Fatalf("max-bytes readdir = %+v", resp)
 	}
 }
 

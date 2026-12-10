@@ -20,6 +20,7 @@ import (
 	"time"
 
 	pb "github.com/radryc/monofs/api/proto"
+	"github.com/radryc/monofs/internal/pqcrypto"
 	"github.com/radryc/monofs/internal/router"
 	"github.com/radryc/monofs/internal/sqlfederation"
 	"github.com/radryc/monofs/internal/storage"
@@ -156,7 +157,17 @@ func main() {
 		guardianIngestTimeout = flag.Duration("guardian-ingest-timeout", 5*time.Minute, "Timeout for guardian batch file ingestion to nodes")
 
 		// Packager encryption
-		encryptionKeyHex = flag.String("encryption-key", "", "32-byte hex-encoded encryption key for packager archives")
+		encryptionKeyHex   = flag.String("encryption-key", "", "32-byte hex-encoded encryption key for packager archives")
+		pqVerifyKeysFile   = flag.String("pq-verify-keys-file", strings.TrimSpace(os.Getenv("MONOFS_PQ_VERIFY_KEYS_FILE")), "Path to hybrid Ed25519+ML-DSA-65 public keys for source-push verification")
+		pqRequireCommitSig = flag.Bool("pq-require-commit-signature", envBool("MONOFS_PQ_REQUIRE_COMMIT_SIG", false), "Reject source pushes that do not carry a valid hybrid signature")
+		pqKEMKeyFile       = flag.String("pq-kem-key-file", strings.TrimSpace(os.Getenv("MONOFS_PQ_KEM_KEY_FILE")), "Path to an X25519+ML-KEM-768 private key used to unwrap the at-rest DEK")
+		pqWrappedDEKFile   = flag.String("pq-wrapped-dek-file", strings.TrimSpace(os.Getenv("MONOFS_PQ_WRAPPED_DEK_FILE")), "Path to the ML-KEM-wrapped 32-byte at-rest DEK")
+		sequencerEnabled   = flag.Bool("sequencer-enabled", envBool("MONOFS_SEQUENCER_ENABLED", false), "Enable the durable commit sequencer for source pushes")
+		sequencerStateDir  = flag.String("sequencer-state-dir", strings.TrimSpace(os.Getenv("MONOFS_SEQUENCER_STATE_DIR")), "Pebble directory for sequencer heads and commits")
+		sequencerApply     = flag.Bool("sequencer-apply-namespace", envBool("MONOFS_SEQUENCER_APPLY_NAMESPACE", false), "Materialize coalesced deltas onto server nodes")
+		sequencerMaxPaths  = flag.Int("sequencer-max-tracked-paths", envInt("MONOFS_SEQUENCER_MAX_TRACKED_PATHS", 20000), "Per-repo/branch OCC version index bound")
+		sequencerMaxTotal  = flag.Int64("sequencer-max-tracked-paths-total", int64(envInt("MONOFS_SEQUENCER_MAX_TRACKED_PATHS_TOTAL", 2000000)), "Process-wide OCC version index soft budget")
+		sequencerLingerMS  = flag.Int("sequencer-group-commit-ms", envInt("MONOFS_SEQUENCER_GROUP_COMMIT_MS", 5), "Group commit linger in milliseconds")
 
 		// SSO + ownership governance
 		ownershipGate       = flag.Bool("ownership-gate", false, "Enable subtree-ownership review gate on source push (Phase 3 VCS governance)")
@@ -271,19 +282,64 @@ func main() {
 		"rebalance_delay", *rebalanceDelay,
 		"graceful_failover_delay", *gracefulFailoverDelay)
 
-	// Parse encryption key (flag > env var)
+	// Parse encryption key (flag > PQ-wrapped > env var).
 	var encryptionKey []byte
-	encKeyStr := *encryptionKeyHex
-	if encKeyStr == "" {
-		encKeyStr = os.Getenv("MONOFS_ENCRYPTION_KEY")
-	}
-	if encKeyStr != "" {
-		var err error
-		encryptionKey, err = hex.DecodeString(encKeyStr)
-		if err != nil || len(encryptionKey) != 32 {
-			logger.Error("encryption key must be 32 bytes (64 hex chars)", "len", len(encryptionKey), "error", err)
+	explicitKey := strings.TrimSpace(*encryptionKeyHex) != ""
+	pqKeyFile := strings.TrimSpace(*pqKEMKeyFile)
+	pqDEKFile := strings.TrimSpace(*pqWrappedDEKFile)
+	pqKeyJSON := strings.TrimSpace(os.Getenv("MONOFS_PQ_KEM_KEY_JSON"))
+	pqDEKB64 := strings.TrimSpace(os.Getenv("MONOFS_PQ_WRAPPED_DEK_B64"))
+	pqConfigured := pqKeyFile != "" || pqDEKFile != "" || pqKeyJSON != "" || pqDEKB64 != ""
+	if pqConfigured && !explicitKey {
+		// Post-quantum at-rest key transport. When configured, the archive key
+		// is unwrapped in memory from an ML-KEM-768 envelope rather than
+		// supplied as plaintext. An explicit --encryption-key still wins for
+		// break-glass recovery.
+		dek, err := pqcrypto.ResolveDEK(pqKeyFile, pqDEKFile, pqKeyJSON, pqDEKB64)
+		if err != nil {
+			logger.Error("failed to unwrap at-rest DEK", "error", err)
 			os.Exit(1)
 		}
+		encryptionKey = dek
+		logger.Info("at-rest encryption key unwrapped from ML-KEM envelope")
+	} else {
+		encKeyStr := *encryptionKeyHex
+		if encKeyStr == "" {
+			encKeyStr = os.Getenv("MONOFS_ENCRYPTION_KEY")
+		}
+		if encKeyStr != "" {
+			var err error
+			encryptionKey, err = hex.DecodeString(encKeyStr)
+			if err != nil || len(encryptionKey) != 32 {
+				logger.Error("encryption key must be 32 bytes (64 hex chars)", "len", len(encryptionKey), "error", err)
+				os.Exit(1)
+			}
+		}
+	}
+
+	// Load hybrid PQ source-push verifier keys (optional; enables commit
+	// signature verification at the router).
+	var pqVerifier *pqcrypto.Verifier
+	if keyPath := strings.TrimSpace(*pqVerifyKeysFile); keyPath != "" {
+		v, err := pqcrypto.LoadVerifierFile(keyPath)
+		if err != nil {
+			logger.Error("failed to load PQ verifier keys", "path", keyPath, "error", err)
+			os.Exit(1)
+		}
+		pqVerifier = v
+		logger.Info("source push signature verification enabled", "keys_file", keyPath)
+	} else if inline := strings.TrimSpace(os.Getenv("MONOFS_PQ_VERIFY_KEYS_JSON")); inline != "" {
+		v, err := pqcrypto.ParseVerifierJSON([]byte(inline))
+		if err != nil {
+			logger.Error("failed to parse inline PQ verifier keys", "error", err)
+			os.Exit(1)
+		}
+		pqVerifier = v
+		logger.Info("source push signature verification enabled", "source", "MONOFS_PQ_VERIFY_KEYS_JSON")
+	}
+	if *pqRequireCommitSig && pqVerifier == nil {
+		logger.Error("--pq-require-commit-signature requires --pq-verify-keys-file, MONOFS_PQ_VERIFY_KEYS_FILE, or MONOFS_PQ_VERIFY_KEYS_JSON")
+		os.Exit(1)
 	}
 
 	// Create router
@@ -329,6 +385,14 @@ func main() {
 		AutoRefreshLeaseNS:             strings.TrimSpace(*autoRefreshLeaseNS),
 		AutoRefreshOwner:               strings.TrimSpace(*autoRefreshOwner),
 		EncryptionKey:                  encryptionKey,
+		PQVerifier:                     pqVerifier,
+		PQRequireCommitSignature:       *pqRequireCommitSig,
+		SequencerEnabled:               *sequencerEnabled,
+		SequencerStateDir:              strings.TrimSpace(*sequencerStateDir),
+		SequencerApplyNamespace:        *sequencerApply,
+		SequencerMaxTrackedPaths:       *sequencerMaxPaths,
+		SequencerMaxTrackedPathsTotal:  *sequencerMaxTotal,
+		SequencerGroupCommitLinger:     time.Duration(*sequencerLingerMS) * time.Millisecond,
 		ReplicationFactor:              *replicationFactor,
 		RebalanceDelay:                 *rebalanceDelay,
 		GracefulFailoverDelay:          *gracefulFailoverDelay,

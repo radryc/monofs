@@ -5397,8 +5397,11 @@ type WorkspaceSyncRepositoryResult struct {
 	LocalCommitIndex   int32                         `protobuf:"varint,13,opt,name=local_commit_index,json=localCommitIndex,proto3" json:"local_commit_index,omitempty"`
 	PullRequestUrl     string                        `protobuf:"bytes,14,opt,name=pull_request_url,json=pullRequestUrl,proto3" json:"pull_request_url,omitempty"`
 	PullRequestCreated bool                          `protobuf:"varint,15,opt,name=pull_request_created,json=pullRequestCreated,proto3" json:"pull_request_created,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// generation is the sequencer generation assigned to this repository
+	// commit. Clients persist it as the base for the next commit.
+	Generation    uint64 `protobuf:"varint,16,opt,name=generation,proto3" json:"generation,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *WorkspaceSyncRepositoryResult) Reset() {
@@ -5534,6 +5537,13 @@ func (x *WorkspaceSyncRepositoryResult) GetPullRequestCreated() bool {
 		return x.PullRequestCreated
 	}
 	return false
+}
+
+func (x *WorkspaceSyncRepositoryResult) GetGeneration() uint64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
 }
 
 type WorkspaceSyncJob struct {
@@ -14739,7 +14749,7 @@ const file_api_proto_monofs_proto_rawDesc = "" +
 	"\x17repositories_conflicted\x18\x03 \x01(\x05R\x16repositoriesConflicted\x12/\n" +
 	"\x13repositories_failed\x18\x04 \x01(\x05R\x12repositoriesFailed\x125\n" +
 	"\x16repositories_refreshed\x18\x05 \x01(\x05R\x15repositoriesRefreshed\x125\n" +
-	"\x16repositories_published\x18\x06 \x01(\x05R\x15repositoriesPublished\"\xd8\x04\n" +
+	"\x16repositories_published\x18\x06 \x01(\x05R\x15repositoriesPublished\"\xf8\x04\n" +
 	"\x1dWorkspaceSyncRepositoryResult\x12\x1d\n" +
 	"\n" +
 	"storage_id\x18\x01 \x01(\tR\tstorageId\x12!\n" +
@@ -14758,7 +14768,10 @@ const file_api_proto_monofs_proto_rawDesc = "" +
 	"\x0flocal_commit_id\x18\f \x01(\tR\rlocalCommitId\x12,\n" +
 	"\x12local_commit_index\x18\r \x01(\x05R\x10localCommitIndex\x12(\n" +
 	"\x10pull_request_url\x18\x0e \x01(\tR\x0epullRequestUrl\x120\n" +
-	"\x14pull_request_created\x18\x0f \x01(\bR\x12pullRequestCreated\"\x9c\x06\n" +
+	"\x14pull_request_created\x18\x0f \x01(\bR\x12pullRequestCreated\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x10 \x01(\x04R\n" +
+	"generation\"\x9c\x06\n" +
 	"\x10WorkspaceSyncJob\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\tR\x05jobId\x12!\n" +
 	"\fworkspace_id\x18\x02 \x01(\tR\vworkspaceId\x123\n" +

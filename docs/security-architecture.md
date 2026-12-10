@@ -55,7 +55,7 @@ of an older tree.
 |---|---|---|
 | Network → router gRPC `:9090` | Bearer token required by default; per-method checks; mTLS optional | Any authenticated identity can call control RPCs that lack handler-level authorization |
 | Network → router HTTP `:8080` | OIDC/bearer middleware; public path exemption; TLS when required | Coarse authorization; any authenticated user can mutate admin state |
-| Network → native gateway | Shared mount token (when configured) | No per-principal authorization or read-only enforcement; plaintext TCP |
+| Network → native gateway | Shared mount token (when configured) | No per-principal authorization; plaintext TCP. The served namespace is read-only. |
 | Network → storage node gRPC `:9000` | Optional policy source; otherwise none; mTLS optional | Compose publishes nodes on loopback, still bypassing router policy |
 | Network → fetcher gRPC `:9200` | No application authentication; mTLS optional | Read/write/delete content, stage/publish/push workspaces |
 | Network → registry `:5000` | No application authentication; TLS when required | Pull, push, overwrite, delete images |
@@ -195,7 +195,7 @@ Any accepted identity (any OIDC/break-glass/service token, or an anonymous calle
 
 #### C4. Native gateway has no authorization and only a shared token
 
-`router.NativeGateway` now checks `MountRequest.AuthToken` against the configured shared token and fails startup when the native listener is enabled without one. It still has no per-principal authorization; `MountFlags` are ignored, so read-only mount semantics are not enforced; `Lookup` accepts `.` and `..`; and reads can exceed the advertised 256 KiB limit. **Status:** token enforcement implemented; authorization/read-only enforcement remains open.
+`router.NativeGateway` checks `MountRequest.AuthToken` against the configured shared token and fails startup when the native listener is enabled without one. The namespace is read-only, so mount read-only semantics are inherent; `Lookup` rejects `.`, `..`, NUL, and `/`; reads are bounded by the advertised 256 KiB limit; readdir pages are bounded by entry count and body size; and every request is tied to the mount session. The remaining gap is per-principal authorization: any holder of the shared token can read the whole namespace. **Status:** token enforcement, input validation, and read-only semantics implemented; per-principal authorization remains open.
 
 #### C5. Fetcher plane has no application authentication
 
@@ -362,7 +362,7 @@ Publish applies a deny-list for `.env`, keys, `secrets/`, etc. Source push does 
 - **Diagnostics:** `/metrics` is unauthenticated on all interfaces; pprof is added only with `MONOFS_DIAGNOSTICS_PPROF=true` and is then also unauthenticated; no HTTP timeouts.
 - **FUSE:** socket `rm` accepts `..` (arbitrary remove/chmod), `current` symlink escape (chmod/RemoveAll outside overlay), dependency symlink exfiltration, world-readable overlays, hardcoded writable path, write-then-crash invisibility, backend error treated as empty file.
 - **Registry proxy:** token realm trusted from `WWW-Authenticate` (blind SSRF); no size limits on manifests/tags; upstream credentials parsed but unused.
-- **Kernel module:** `FS_USERNS_MOUNT` allows unprivileged mounts; plaintext token; no frame-size limit in kmod; no reply request-ID validation; partial send desync; readdir capped at 256 entries.
+- **Kernel module:** plaintext token and no per-principal authorization remain. Mounting now requires `CAP_SYS_ADMIN` (no `FS_USERNS_MOUNT`); the client validates frame size/version/magic/opcode/request ID/session ID, handles partial sends, bounds reads and readdir pages, paginates readdir to EOF, and reconnects with a local cache epoch. The filesystem is forced read-only (`SB_RDONLY`).
 
 ### 6.4 Low / hardening
 
@@ -422,3 +422,66 @@ Before running MonoFS outside a trusted lab:
 - Some code comments and older docs still describe behavior that has since changed (stateless fetchers, “DMZ” isolation, implemented S3 ingestion, Guardian grants). Treat comments as intent, not evidence.
 - No penetration test, fuzzing, or dynamic analysis was performed. The assessment is static and code-derived.
 - The kernel module was reviewed statically; no runtime exploitability testing was performed.
+
+## 10. Post-quantum posture
+
+### 10.1 Implemented primitives (`internal/pqcrypto`)
+
+- **Transport:** `internal/transport` applies TLS 1.3 with
+  `X25519MLKEM768` (hybrid FIPS 203 + RFC 7748) as the top key-exchange
+  preference for every MonoFS gRPC/HTTP listener and dialer.
+  `pkg/pqtls` applies the same policy to Guardian, Doctor, LB, and KVS TLS
+  configs built from `tlsx`.
+  `STRATA_TLS_PQC=off|preferred|required` controls the policy (default
+  `preferred` when TLS is enabled; explicit env values always win).
+- **Commit authentication:** source-push bundles carry a hybrid
+  `Ed25519 + ML-DSA-65` signature over a domain-separated, length-prefixed
+  SHA3-256 transcript. The FUSE client signs when
+  `MONOFS_PQ_SIGNING_KEY_FILE` is configured; the router verifies against
+  `MONOFS_PQ_VERIFY_KEYS_FILE`. `MONOFS_PQ_REQUIRE_COMMIT_SIG=true` rejects
+  unsigned pushes.
+- **At-rest key transport:** the 32-byte archive DEK can be delivered as a
+  hybrid `X25519 + ML-KEM-768` `WrappedDEK` (`MONOFS_PQ_KEM_KEY_FILE`,
+  `MONOFS_PQ_WRAPPED_DEK_FILE`) instead of a plaintext
+  `MONOFS_ENCRYPTION_KEY`.
+- **Payload envelopes:** AES-256-GCM with HKDF-SHA3-256 over a fresh 32-byte
+  salt and a separate fresh 12-byte nonce; the header is authenticated as AAD.
+- **Content addresses:** SHA3-256 (`sha3-256:<hex>`), with SHA-256 retained
+  for legacy reads.
+
+### 10.2 Boundaries and residual risks
+
+- **Certificates are still classical.** Hybrid TLS protects session
+  confidentiality (harvest-now-decrypt-later), not authentication. An ML-DSA
+  certificate deployment is required before transport authentication is
+  quantum-safe; until then the application-layer commit signatures are the
+  quantum-safe authentication leg.
+- **CAS is still SHA-256.** Existing `_blobs/<digest>` keys are SHA-256. A
+  multihash-style dual-read migration is required before writing SHA3-256 CAS
+  keys fleet-wide.
+- **Packager archives** still use ChaCha20-Poly1305 with a static archive key.
+  That cipher is PQ-safe for confidentiality, and the key is now transported
+  post-quantum, but the archive envelope itself has not been replaced by the
+  `pqcrypto` envelope.
+- **No PQ KMS binding yet.** If the ML-KEM decapsulation key is stored beside
+  the wrapped DEK on the same host, the wrapping protects transport/backups,
+  not a local host compromise. Keep the KEM key in a separate secret domain.
+- **Deployment coverage:** the Strata kind bootstrap and `guardianctl`
+  controller/demo path generate and inject the PQ bundle. The AWS ECS CDK
+  stack still injects only `MONOFS_ENCRYPTION_KEY`; see
+  `docs/pqc-deployment.md`.
+- **Signature size:** ML-DSA-65 is 3309 bytes; 50 commits/sec is ~14.3 GB/day
+  of signatures before replication. Plan retention/compaction.
+
+### 10.3 Additional deployment checklist items
+
+- [ ] `STRATA_TLS_PQC=preferred` (then `required`) fleet-wide; verify hybrid
+      negotiation in telemetry.
+- [ ] `MONOFS_PQ_VERIFY_KEYS_FILE` configured on every router; signature
+      enforcement enabled after the client fleet is signing.
+- [ ] At-rest archive key wrapped with `monofs-pqkey`; plaintext
+      `MONOFS_ENCRYPTION_KEY` removed from the environment.
+- [ ] ML-KEM private key stored in a different secret domain from the wrapped
+      DEK, with a documented rotation/ceremony procedure.
+- [ ] Signing key files are 0600 and backed up; verifier key sets are public
+      and versioned.
