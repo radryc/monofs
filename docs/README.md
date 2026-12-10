@@ -12,6 +12,7 @@ When a document disagrees with the implementation, fix the document.
 | [security-architecture.md](security-architecture.md) | Security, platform, reviewers | Assets, threat model, trust boundaries, current controls, and the optional telemetry-encryption model. |
 | [duckdb-logquery.md](duckdb-logquery.md) | Operators, query authors | The DuckDB query sidecar, its SQL views, limits, and ClickHouse parity. |
 | [blob-layout-v2.md](blob-layout-v2.md) | Storage, platform, operators | Sharded v2 blob pack layout, manifest CAS, batching, compaction, and legacy fallback. |
+| [native-kmod.md](native-kmod.md) | Platform, kernel, SRE | Read-only kernel client, gateway protocol, overlayfs workspace recipe, limits, and security notes. |
 
 ## One-page architecture
 

@@ -288,6 +288,7 @@ func TestCommitManagerPushPendingLocalCommitsBuildsSourceBundleAndMarksBranchCom
 					Branch:       "main",
 					TargetBranch: "feature/demo",
 					PushedCommit: "push123456789",
+					Generation:   9,
 					Status:       pb.WorkspaceSyncRepositoryStatus_WORKSPACE_SYNC_REPOSITORY_STATUS_PUBLISHED,
 					Message:      "repository pushed from 2 local commits",
 				}},
@@ -409,6 +410,35 @@ func TestCommitManagerPushPendingLocalCommitsBuildsSourceBundleAndMarksBranchCom
 	}
 	if mapping.ActualBranch != "feature/demo" || mapping.LastPushedCommit != "push123456789" {
 		t.Fatalf("branch mapping = %+v, want actual branch and pushed commit", mapping)
+	}
+	if mapping.LastPushedGeneration != 9 {
+		t.Fatalf("branch mapping generation = %d, want 9", mapping.LastPushedGeneration)
+	}
+	if got := byID["local-1"].Repositories[0].Generation; got != 9 {
+		t.Fatalf("local commit generation = %d, want 9", got)
+	}
+
+	nextBundle, err := commitMgr.buildSourceCommitBundle(context.Background(), "workspace-test", "feature/demo", []LocalVirtualCommit{{
+		ID:            "local-4",
+		LogicalBranch: "feature/demo",
+		Message:       "next",
+		PrincipalID:   "principal-test",
+		Repositories: []LocalCommitRepository{{
+			StorageID:   "repo-monofs",
+			DisplayPath: "github.com/acme/monofs",
+			RepoURL:     "ssh://git@example.com/acme/monofs.git",
+			Branch:      "main",
+			BaseCommit:  "abc111",
+			Operations: []LocalCommitOperation{{
+				Kind: workspacebundle.OperationUpsert, Path: "main.go", Mode: 0o644, Content: []byte("next"),
+			}},
+		}},
+	}})
+	if err != nil {
+		t.Fatalf("buildSourceCommitBundle() error = %v", err)
+	}
+	if got := nextBundle.Commits[0].Repositories[0].BaseGeneration; got != 9 {
+		t.Fatalf("next bundle base generation = %d, want 9", got)
 	}
 }
 

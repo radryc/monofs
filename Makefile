@@ -151,7 +151,7 @@ build-fuse-plugin: $(BIN_DIR) ## Build the Kubernetes FUSE device plugin
 	$(GOBUILD) $(BUILD_FLAGS) $(LDFLAGS) -o $(BIN_DIR)/$(FUSE_PLUGIN_BINARY) ./$(CMD_DIR)/$(FUSE_PLUGIN_BINARY)
 	@echo "Built $(BIN_DIR)/$(FUSE_PLUGIN_BINARY)"
 
-build-kmod: ## Build the out-of-tree kernel module scaffold
+build-kmod: ## Build the out-of-tree read-only kernel module
 	@$(MAKE) -C $(KMOD_DIR) all
 	@echo "Built $(KMOD_DIR)/monofs.ko"
 
@@ -641,25 +641,26 @@ unmount: ## Unmount FUSE client (requires MOUNT_POINT)
 	@fusermount -u $(MOUNT_POINT) || fusermount3 -u $(MOUNT_POINT) || true
 	@echo "✅ Unmounted $(MOUNT_POINT)"
 
-mount-kmod: ## Mount the kernel-module lower filesystem (requires MOUNT_POINT, optional GATEWAY)
-	@if [ -z "$(MOUNT_POINT)" ]; then \
-		echo "Usage: make mount-kmod MOUNT_POINT=/mnt/monofs-kmod [GATEWAY=host:port] [SEED_PATHS=a/b,c/d] [CLUSTER_VERSION=n] [DEBUG=1]"; \
+mount-kmod: ## Mount the read-only kmod (or writable with UPPER=DIR); requires MOUNT_POINT and GATEWAY
+	@if [ -z "$(MOUNT_POINT)" ] || [ -z "$(GATEWAY)" ]; then \
+		echo "Usage: make mount-kmod MOUNT_POINT=/mnt/monofs-kmod GATEWAY=host:port [UPPER=/path/to/upper] [LOWER=/path] [DEBUG=1]"; \
 		exit 1; \
 	fi
 	@bash ./scripts/mount-monofs-kmod.sh \
 		--mount="$(MOUNT_POINT)" \
-		$(if $(GATEWAY),--gateway="$(GATEWAY)",) \
-		$(if $(SEED_PATHS),--seed-paths="$(SEED_PATHS)",) \
-		$(if $(CLUSTER_VERSION),--cluster-version="$(CLUSTER_VERSION)",) \
+		--gateway="$(GATEWAY)" \
+		$(if $(UPPER),--upper="$(UPPER)",) \
+		$(if $(WORK),--work="$(WORK)",) \
+		$(if $(LOWER),--lower="$(LOWER)",) \
+		$(if $(KMOD_TIMEOUT_MS),--timeout-ms="$(KMOD_TIMEOUT_MS)",) \
 		$(if $(DEBUG),--debug,)
 
-umount-kmod: ## Unmount the kernel-module lower filesystem (requires MOUNT_POINT)
+umount-kmod: ## Unmount a kmod mount (overlay first when present); requires MOUNT_POINT
 	@if [ -z "$(MOUNT_POINT)" ]; then \
-		echo "Usage: make umount-kmod MOUNT_POINT=/mnt/monofs-kmod"; \
+		echo "Usage: make umount-kmod MOUNT_POINT=/mnt/monofs-kmod [LOWER=/path]"; \
 		exit 1; \
 	fi
-	@umount "$(MOUNT_POINT)"
-	@echo "✅ Unmounted $(MOUNT_POINT)"
+	@bash ./scripts/umount-monofs-kmod.sh --mount="$(MOUNT_POINT)" $(if $(LOWER),--lower="$(LOWER)",)
 
 ##@ Testing
 

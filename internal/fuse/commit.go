@@ -14,6 +14,7 @@ import (
 
 	pb "github.com/radryc/monofs/api/proto"
 	"github.com/radryc/monofs/internal/client"
+	"github.com/radryc/monofs/internal/pqcrypto"
 	"github.com/radryc/monofs/internal/sharding"
 	"github.com/radryc/monofs/internal/workspacebundle"
 )
@@ -24,6 +25,7 @@ type CommitManager struct {
 	client      commitClient
 	workspace   *WorkspaceManifest
 	principalID string
+	pqSigner    *pqcrypto.Signer
 	logger      *slog.Logger
 	mu          sync.Mutex
 }
@@ -66,6 +68,15 @@ func (cm *CommitManager) SetPrincipalID(principalID string) {
 	defer cm.mu.Unlock()
 
 	cm.principalID = strings.TrimSpace(principalID)
+}
+
+// SetPQSigner enables hybrid Ed25519 + ML-DSA-65 signing of source-push
+// bundles. Callers should configure it once at mount startup.
+func (cm *CommitManager) SetPQSigner(signer *pqcrypto.Signer) {
+	cm.mu.Lock()
+	defer cm.mu.Unlock()
+
+	cm.pqSigner = signer
 }
 
 // CommitResult represents the result of a commit operation
@@ -179,12 +190,24 @@ func (cm *CommitManager) PushPendingLocalCommits(ctx context.Context, pushMode p
 		return nil, fmt.Errorf("source push finished without a job summary")
 	}
 
+	generationByRepo := make(map[string]uint64, len(pushResult.Job.GetRepositories()))
+	for _, repo := range pushResult.Job.GetRepositories() {
+		if generation := repo.GetGeneration(); generation > 0 && strings.TrimSpace(repo.GetStorageId()) != "" {
+			generationByRepo[repo.GetStorageId()] = generation
+		}
+	}
 	pushedAt := time.Now().UTC()
-	for _, commit := range pendingCommits {
+	for i := range pendingCommits {
+		commit := &pendingCommits[i]
+		for j := range commit.Repositories {
+			if generation := generationByRepo[commit.Repositories[j].StorageID]; generation > 0 {
+				commit.Repositories[j].Generation = generation
+			}
+		}
 		commit.Pushed = true
 		commit.PushJobID = pushResult.Job.GetJobId()
 		commit.PushedAt = pushedAt
-		if err := cm.sessionMgr.PutLocalVirtualCommit(commit); err != nil {
+		if err := cm.sessionMgr.PutLocalVirtualCommit(*commit); err != nil {
 			return nil, fmt.Errorf("persist pushed local commit %q: %w", commit.ID, err)
 		}
 	}
@@ -335,12 +358,22 @@ func (cm *CommitManager) buildSourceCommitBundle(ctx context.Context, workspaceI
 			if err != nil {
 				return nil, fmt.Errorf("build source push repository %q for commit %q: %w", repo.DisplayPath, commit.ID, err)
 			}
+			if base, err := cm.baseGenerationFor(logicalBranch, converted.StorageID, converted.Branch); err != nil {
+				return nil, fmt.Errorf("resolve base generation for %q: %w", repo.DisplayPath, err)
+			} else if base > converted.BaseGeneration {
+				converted.BaseGeneration = base
+			}
 			sourceCommit.Repositories = append(sourceCommit.Repositories, converted)
 		}
 		bundle.Commits = append(bundle.Commits, sourceCommit)
 	}
 	if err := bundle.Validate(); err != nil {
 		return nil, err
+	}
+	if cm.pqSigner != nil {
+		if err := bundle.Sign(cm.pqSigner); err != nil {
+			return nil, err
+		}
 	}
 	return bundle, nil
 }
@@ -393,19 +426,52 @@ func sourceCommitRepositoryFromLocal(repo LocalCommitRepository, metadataByDispl
 	}
 
 	return workspacebundle.SourceCommitRepository{
-		StorageID:   storageID,
-		DisplayPath: displayPath,
-		RepoURL:     repoURL,
-		Branch:      branch,
-		BaseCommit:  baseCommit,
-		Operations:  operations,
+		StorageID:      storageID,
+		DisplayPath:    displayPath,
+		RepoURL:        repoURL,
+		Branch:         branch,
+		BaseCommit:     baseCommit,
+		BaseGeneration: repo.BaseGeneration,
+		Generation:     repo.Generation,
+		Operations:     operations,
 	}, nil
+}
+
+// baseGenerationFor returns the last generation the router accepted for this
+// principal and mapping. Zero means "no previous push"; the router then uses
+// its current head as the optimistic base.
+func (cm *CommitManager) baseGenerationFor(logicalBranch, storageID, repoBranch string) (uint64, error) {
+	principalID := strings.TrimSpace(cm.principalID)
+	storageID = strings.TrimSpace(storageID)
+	if principalID == "" || storageID == "" {
+		return 0, nil
+	}
+	mappingBranch := sessionMappingBranchKey(logicalBranch, repoBranch)
+	mapping, found, err := cm.sessionMgr.GetBranchMapping(principalID, mappingBranch, storageID)
+	if err != nil {
+		return 0, err
+	}
+	if !found {
+		return 0, nil
+	}
+	return mapping.LastPushedGeneration, nil
+}
+
+// sessionMappingBranchKey gives detached/empty logical branches a stable key.
+func sessionMappingBranchKey(logicalBranch, repoBranch string) string {
+	if branch := strings.TrimSpace(logicalBranch); branch != "" {
+		return branch
+	}
+	if branch := strings.TrimSpace(repoBranch); branch != "" {
+		return branch
+	}
+	return "__default__"
 }
 
 func (cm *CommitManager) recordSourcePushBranchMappings(logicalBranch string, repos []*pb.WorkspaceSyncRepositoryResult) error {
 	logicalBranch = strings.TrimSpace(logicalBranch)
 	principalID := strings.TrimSpace(cm.principalID)
-	if logicalBranch == "" || principalID == "" {
+	if principalID == "" {
 		return nil
 	}
 	now := time.Now().UTC()
@@ -413,20 +479,22 @@ func (cm *CommitManager) recordSourcePushBranchMappings(logicalBranch string, re
 		if repo == nil || strings.TrimSpace(repo.GetStorageId()) == "" {
 			continue
 		}
-		mapping, found, err := cm.sessionMgr.GetBranchMapping(principalID, logicalBranch, repo.GetStorageId())
+		mappingBranch := sessionMappingBranchKey(logicalBranch, repo.GetBranch())
+		mapping, found, err := cm.sessionMgr.GetBranchMapping(principalID, mappingBranch, repo.GetStorageId())
 		if err != nil {
 			return fmt.Errorf("read branch mapping for %q: %w", repo.GetDisplayPath(), err)
 		}
 		if !found {
 			mapping = SessionBranchMapping{
 				PrincipalID:    principalID,
-				LogicalBranch:  logicalBranch,
+				LogicalBranch:  mappingBranch,
 				StorageID:      repo.GetStorageId(),
 				DisplayPath:    repo.GetDisplayPath(),
 				OriginalBranch: repo.GetBranch(),
 				CreatedAt:      now,
 			}
 		}
+		mapping.LogicalBranch = mappingBranch
 		if mapping.CreatedAt.IsZero() {
 			mapping.CreatedAt = now
 		}
@@ -443,6 +511,9 @@ func (cm *CommitManager) recordSourcePushBranchMappings(logicalBranch string, re
 		}
 		if pushedCommit := strings.TrimSpace(repo.GetPushedCommit()); pushedCommit != "" {
 			mapping.LastPushedCommit = pushedCommit
+		}
+		if generation := repo.GetGeneration(); generation > 0 {
+			mapping.LastPushedGeneration = generation
 		}
 		if err := cm.sessionMgr.PutBranchMapping(mapping); err != nil {
 			return fmt.Errorf("persist branch mapping for %q: %w", repo.GetDisplayPath(), err)

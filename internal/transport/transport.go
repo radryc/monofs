@@ -26,6 +26,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/radryc/monofs/internal/pqcrypto"
 	"github.com/radryc/tlsx"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
@@ -34,21 +35,53 @@ import (
 
 // Config is a resolved transport security configuration.
 type Config struct {
-	env tlsx.EnvConfig
+	env   tlsx.EnvConfig
+	pq    pqcrypto.TLSPolicy
+	pqOff bool
 }
 
-// Load reads the STRATA_TLS_* environment contract.
+// Load reads the STRATA_TLS_* environment contract, including
+// STRATA_TLS_PQC=off|preferred|required (default preferred).
 func Load() (Config, error) {
 	env, err := tlsx.LoadEnv()
 	if err != nil {
 		return Config{}, err
 	}
-	return Config{env: env}, nil
+	policy, off, err := pqPolicyFromEnv()
+	if err != nil {
+		return Config{}, err
+	}
+	return Config{env: env, pq: policy, pqOff: off}, nil
 }
 
-// FromEnv wraps an already-resolved tlsx environment configuration.
+// FromEnv wraps an already-resolved tlsx environment configuration. It uses
+// the default PQ policy (preferred) unless STRATA_TLS_PQC is set.
 func FromEnv(env tlsx.EnvConfig) Config {
-	return Config{env: env}
+	policy, off, err := pqPolicyFromEnv()
+	if err != nil {
+		policy, off = 0, true
+	}
+	return Config{env: env, pq: policy, pqOff: off}
+}
+
+func pqPolicyFromEnv() (pqcrypto.TLSPolicy, bool, error) {
+	raw := strings.ToLower(strings.TrimSpace(os.Getenv("STRATA_TLS_PQC")))
+	switch raw {
+	case "", "preferred", "prefer", "on", "true":
+		return pqcrypto.TLSPQPreferred, false, nil
+	case "required", "require", "strict":
+		return pqcrypto.TLSPQRequired, false, nil
+	case "off", "false", "disabled":
+		return 0, true, nil
+	default:
+		return 0, false, fmt.Errorf("transport: invalid STRATA_TLS_PQC %q (want off, preferred or required)", raw)
+	}
+}
+
+// PQPolicy returns the configured post-quantum TLS policy and whether PQ
+// enforcement is disabled entirely.
+func (c Config) PQPolicy() (pqcrypto.TLSPolicy, bool) {
+	return c.pq, c.pqOff
 }
 
 // Mode returns the effective TLS mode. The zero value is ModeOff.
@@ -117,7 +150,11 @@ func (c Config) ServerTLSConfig() (*tls.Config, error) {
 		// Optional mode must not force peers to present a client certificate.
 		cfg.RequireClientCert = false
 	}
-	return tlsx.NewServerTLSConfig(cfg)
+	tlsCfg, err := tlsx.NewServerTLSConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return c.applyPQ(tlsCfg)
 }
 
 // ClientTLSConfig returns the client *tls.Config, or nil for plaintext.
@@ -135,7 +172,20 @@ func (c Config) ClientTLSConfig() (*tls.Config, error) {
 	if !fileExists(cfg.CertFile) || !fileExists(cfg.KeyFile) {
 		cfg.CertFile, cfg.KeyFile = "", ""
 	}
-	return tlsx.NewClientTLSConfig(cfg)
+	tlsCfg, err := tlsx.NewClientTLSConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return c.applyPQ(tlsCfg)
+}
+
+// applyPQ raises the negotiated TLS version and curve preferences to the
+// configured post-quantum policy. It is a no-op when STRATA_TLS_PQC=off.
+func (c Config) applyPQ(cfg *tls.Config) (*tls.Config, error) {
+	if cfg == nil || c.pqOff {
+		return cfg, nil
+	}
+	return pqcrypto.ApplyTLS(cfg, c.pq)
 }
 
 // ServerOption returns the gRPC server option for the configured mode.

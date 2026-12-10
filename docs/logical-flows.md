@@ -277,7 +277,9 @@ kmod -> router native TCP (52-byte frame)
   -> Close(handle)
 ```
 
-`ReadDir` re-fetches the full merged listing on every page and treats `Cookie` as a slice index. `MaxReadBytes` (256 KiB) is advertised but not enforced; a large read can exceed the 1 MiB frame limit and close the connection.
+`ReadDir` treats `Cookie` as a slice index and caches the merged listing per session for the negotiated `DirTTL` (1s default), so pagination does not re-fetch from every node. `MaxReadBytes` (256 KiB) is enforced; larger `Read` requests are rejected with `InvalidRequest` rather than overflowing the 1 MiB frame. Readdir pages are bounded by 4096 entries and by the requested byte budget. `Lookup` rejects `.`, `..`, NUL, and `/`.
+
+Namespace requests also carry the path alongside the object ID. The gateway uses the object ID when it is bound in the session and falls back to the path only when its deterministic object ID matches, so an already-open kernel mount can recover after a gateway restart without remounting. The kmod validates reply magic/version/header/opcode/request ID/session ID and reconnects once on a transient framing or network error, bumping a local epoch to invalidate cached dentries.
 
 ## 6. Write and workspace flows
 

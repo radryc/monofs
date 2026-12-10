@@ -3,15 +3,20 @@ package router
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
 	"time"
 
 	pb "github.com/radryc/monofs/api/proto"
+	"github.com/radryc/monofs/internal/pqcrypto"
 	"github.com/radryc/monofs/internal/router/workspacepolicy"
 	"github.com/radryc/monofs/internal/workspacebundle"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func (r *Router) UploadWorkspaceCommitBundle(stream grpc.ClientStreamingServer[pb.WorkspaceBundleChunk, pb.UploadWorkspaceBundleResponse]) error {
@@ -44,6 +49,23 @@ func (r *Router) UploadWorkspaceCommitBundle(stream grpc.ClientStreamingServer[p
 	if err != nil {
 		return err
 	}
+	if err := r.verifySourceCommitBundle(bundle); err != nil {
+		return err
+	}
+	if err := r.sequenceSourceCommitBundle(stream.Context(), bundle); err != nil {
+		return err
+	}
+	// Re-marshal so the fetcher and later push stages receive the assigned
+	// generations. The bundle signature covers the structured transcript, not
+	// the JSON byte layout, so re-encoding is safe.
+	sequenced, err := json.Marshal(bundle)
+	if err != nil {
+		return status.Errorf(codes.Internal, "encode sequenced source commit bundle: %v", err)
+	}
+	buf.Reset()
+	if _, err := buf.Write(sequenced); err != nil {
+		return status.Errorf(codes.Internal, "buffer sequenced source commit bundle: %v", err)
+	}
 	if workspaceID == "" {
 		workspaceID = bundle.WorkspaceID
 	}
@@ -72,6 +94,34 @@ func (r *Router) UploadWorkspaceCommitBundle(stream grpc.ClientStreamingServer[p
 		RepositoryCount: int32(len(bundle.RepositoryRefs())),
 		ExpiresAtUnix:   entry.expiresAt.Unix(),
 	})
+}
+
+// verifySourceCommitBundle enforces the hybrid Ed25519 + ML-DSA-65 signature
+// on a source push. Deployments migrate in two steps: configure a verifier key
+// set first (unsigned pushes are logged and accepted), then set
+// PQRequireCommitSignature=true to reject them.
+func (r *Router) verifySourceCommitBundle(bundle *workspacebundle.SourceCommitBundle) error {
+	if r.config.PQVerifier == nil {
+		if r.config.PQRequireCommitSignature {
+			return status.Error(codes.FailedPrecondition, "source push signature required but no PQ verifier is configured")
+		}
+		return nil
+	}
+	err := bundle.VerifySignature(r.config.PQVerifier)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, pqcrypto.ErrMissingSignature) {
+		if r.config.PQRequireCommitSignature {
+			return status.Error(codes.Unauthenticated, "source push is missing a hybrid signature")
+		}
+		r.logger.Warn("accepting unsigned source push in migration mode",
+			"workspace_id", bundle.WorkspaceID,
+			"principal_id", bundle.PrincipalID,
+			"commits", len(bundle.Commits))
+		return nil
+	}
+	return status.Errorf(codes.Unauthenticated, "source push signature rejected: %v", err)
 }
 
 func (r *Router) PushWorkspaceCommits(req *pb.PushWorkspaceCommitsRequest, stream pb.MonoFSRouter_PushWorkspaceCommitsServer) error {
@@ -232,6 +282,9 @@ func (r *Router) runWorkspaceCommitPushJob(ctx context.Context, entry *workspace
 		}
 
 		repoResult := workspaceRepositoryResultFromPublish(progress, actionLabel)
+		if generation := generationForSourceRepo(bundleEntry.commitBundle, repoResult.GetStorageId(), repoResult.GetBranch()); generation > 0 {
+			repoResult.Generation = generation
+		}
 
 		// Non-direct branch strategies push to review branches; open a
 		// pull request for each such repository automatically.
@@ -338,6 +391,31 @@ func resolveSourcePushMode(requested pb.SourcePushMode, configDefault string) st
 		return sourcePushModePreserve
 	}
 	return sourcePushModeSquash
+}
+
+// generationForSourceRepo returns the highest generation assigned to a
+// repository (optionally on a specific branch) in the uploaded bundle.
+func generationForSourceRepo(bundle *workspacebundle.SourceCommitBundle, storageID, branch string) uint64 {
+	if bundle == nil {
+		return 0
+	}
+	storageID = strings.TrimSpace(storageID)
+	branch = strings.TrimSpace(branch)
+	var generation uint64
+	for _, commit := range bundle.Commits {
+		for _, repo := range commit.Repositories {
+			if strings.TrimSpace(repo.StorageID) != storageID {
+				continue
+			}
+			if branch != "" && strings.TrimSpace(repo.Branch) != branch {
+				continue
+			}
+			if repo.Generation > generation {
+				generation = repo.Generation
+			}
+		}
+	}
+	return generation
 }
 
 func storageIDsFromSourceBundle(bundle *workspacebundle.SourceCommitBundle) []string {

@@ -6,13 +6,16 @@ import (
 	"strings"
 
 	pb "github.com/radryc/monofs/api/proto"
+	"github.com/radryc/monofs/internal/pqcrypto"
 )
 
+// SourceCommitBundle is the signed payload of a workspace source push.
 type SourceCommitBundle struct {
-	WorkspaceID   string         `json:"workspace_id"`
-	PrincipalID   string         `json:"principal_id,omitempty"`
-	LogicalBranch string         `json:"logical_branch,omitempty"`
-	Commits       []SourceCommit `json:"commits"`
+	WorkspaceID   string                    `json:"workspace_id"`
+	PrincipalID   string                    `json:"principal_id,omitempty"`
+	LogicalBranch string                    `json:"logical_branch,omitempty"`
+	Commits       []SourceCommit            `json:"commits"`
+	Signature     *pqcrypto.HybridSignature `json:"signature,omitempty"`
 }
 
 type SourceCommit struct {
@@ -27,12 +30,19 @@ type SourceCommit struct {
 }
 
 type SourceCommitRepository struct {
-	StorageID   string      `json:"storage_id"`
-	DisplayPath string      `json:"display_path"`
-	RepoURL     string      `json:"repo_url"`
-	Branch      string      `json:"branch"`
-	BaseCommit  string      `json:"base_commit"`
-	Operations  []Operation `json:"operations"`
+	StorageID   string `json:"storage_id"`
+	DisplayPath string `json:"display_path"`
+	RepoURL     string `json:"repo_url"`
+	Branch      string `json:"branch"`
+	BaseCommit  string `json:"base_commit"`
+	// BaseGeneration is the sequencer head the client based this commit on.
+	// Zero means "use the router's current head" (OCC checks only in-flight
+	// reservations). Clients that want full OCC set it explicitly.
+	BaseGeneration uint64 `json:"base_generation,omitempty"`
+	// Generation is assigned by the router after the sequencer accepts the
+	// commit. It is not part of the signed transcript.
+	Generation uint64      `json:"generation,omitempty"`
+	Operations []Operation `json:"operations"`
 }
 
 func ParseSourceCommitBundle(data []byte) (*SourceCommitBundle, error) {
@@ -149,6 +159,81 @@ func (b *SourceCommitBundle) RepositoryByStorageID(storageID string) *SourceComm
 				return &commit.Repositories[i]
 			}
 		}
+	}
+	return nil
+}
+
+// SigningDomain is the domain separator for source-push signatures. Keep it
+// stable: changing it invalidates every stored signature.
+const SigningDomain = "workspace.source-commit"
+
+// SigningDigest returns the canonical transcript digest covered by the bundle
+// signature. It deliberately does not use encoding/json: field order, unknown
+// fields and integer formatting must not change the signed bytes.
+func (b *SourceCommitBundle) SigningDigest() []byte {
+	t := pqcrypto.NewTranscript(SigningDomain)
+	t.WriteString("source-commit-bundle")
+	t.WriteUint64(uint64(pqcrypto.Version))
+	t.WriteString(b.WorkspaceID)
+	t.WriteString(b.PrincipalID)
+	t.WriteString(b.LogicalBranch)
+	t.WriteUint64(uint64(len(b.Commits)))
+	for _, c := range b.Commits {
+		t.WriteString(c.ID)
+		t.WriteString(c.ParentID)
+		t.WriteString(c.Message)
+		t.WriteString(c.AuthorName)
+		t.WriteString(c.AuthorEmail)
+		t.WriteString(c.PrincipalID)
+		t.WriteUint64(uint64(c.CreatedAtUnix))
+		t.WriteUint64(uint64(len(c.Repositories)))
+		for _, r := range c.Repositories {
+			t.WriteString(r.StorageID)
+			t.WriteString(r.DisplayPath)
+			t.WriteString(r.RepoURL)
+			t.WriteString(r.Branch)
+			t.WriteString(r.BaseCommit)
+			t.WriteUint64(r.BaseGeneration)
+			t.WriteUint64(uint64(len(r.Operations)))
+			for _, op := range r.Operations {
+				t.WriteString(op.Kind)
+				t.WriteString(op.Path)
+				t.WriteUint64(uint64(op.Mode))
+				t.WriteString(op.Target)
+				t.WriteString(op.BlobDigest)
+				t.WriteUint64(op.Size)
+				t.WriteBytes(op.Content)
+			}
+		}
+	}
+	return t.Sum()
+}
+
+// Sign attaches a hybrid Ed25519 + ML-DSA-65 signature over the bundle.
+func (b *SourceCommitBundle) Sign(signer *pqcrypto.Signer) error {
+	if signer == nil {
+		return fmt.Errorf("workspacebundle: nil pq signer")
+	}
+	sig, err := signer.Sign(SigningDomain, b.SigningDigest())
+	if err != nil {
+		return fmt.Errorf("workspacebundle: sign source commit bundle: %w", err)
+	}
+	b.Signature = sig
+	return nil
+}
+
+// VerifySignature checks the bundle's hybrid signature. A bundle without a
+// signature returns pqcrypto.ErrMissingSignature so callers can decide whether
+// signatures are required for their deployment stage.
+func (b *SourceCommitBundle) VerifySignature(verifier *pqcrypto.Verifier) error {
+	if verifier == nil {
+		return fmt.Errorf("workspacebundle: nil pq verifier")
+	}
+	if b.Signature == nil {
+		return pqcrypto.ErrMissingSignature
+	}
+	if err := verifier.Verify(SigningDomain, b.SigningDigest(), b.Signature); err != nil {
+		return fmt.Errorf("workspacebundle: verify source commit bundle: %w", err)
 	}
 	return nil
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"strings"
 )
 
 const (
@@ -57,7 +58,16 @@ const (
 const (
 	CapabilityRouteTTLs uint64 = 1 << 0
 	CapabilityStatFS    uint64 = 1 << 1
+	// CapabilityPathFallback means namespace requests may carry a path in
+	// addition to an object ID. The server uses the path when the object ID is
+	// not bound to the session (for example after a gateway restart), which
+	// lets kernel clients recover without remounting.
+	CapabilityPathFallback uint64 = 1 << 2
 )
+
+// MaxDirEntries caps the number of entries the gateway returns per ReadDir
+// frame, independently of the client request.
+const MaxDirEntries uint32 = 4096
 
 const (
 	MountFlagReadOnly      uint32 = 1 << 0
@@ -131,6 +141,10 @@ type MountResponse struct {
 type LookupRequest struct {
 	ParentObjectID ObjectID
 	Name           string
+	// ParentPath is an optional fallback used when ParentObjectID is not bound
+	// in the current session. It is the full path of the parent directory and
+	// may be empty for the root.
+	ParentPath string
 }
 
 type LookupResponse struct {
@@ -142,6 +156,9 @@ type LookupResponse struct {
 
 type GetAttrRequest struct {
 	ObjectID ObjectID
+	// Path is an optional fallback used when ObjectID is not bound in the
+	// current session.
+	Path string
 }
 
 type GetAttrResponse struct {
@@ -162,6 +179,9 @@ type ReadDirRequest struct {
 	Cookie      uint64
 	MaxEntries  uint32
 	MaxBytes    uint32
+	// Path is an optional fallback used when DirObjectID is not bound in the
+	// current session.
+	Path string
 }
 
 type ReadDirResponse struct {
@@ -184,6 +204,9 @@ type StatFSResponse struct {
 
 type OpenReadRequest struct {
 	ObjectID ObjectID
+	// Path is an optional fallback used when ObjectID is not bound in the
+	// current session.
+	Path string
 }
 
 type OpenReadResponse struct {
@@ -196,6 +219,9 @@ type ReadRequest struct {
 	HandleID uint64
 	Offset   uint64
 	Length   uint32
+	// Path is an optional fallback used when HandleID is not bound in the
+	// current session. The client supplies it so reads survive a reconnect.
+	Path string
 }
 
 type ReadResponse struct {
@@ -409,6 +435,65 @@ func (d *decoder) str() (string, error) {
 	return v, nil
 }
 
+// optionalStr decodes a trailing string field. Absence is not an error so that
+// frames produced by older clients (which do not send the field) still decode.
+func (d *decoder) optionalStr() (string, error) {
+	if d.remaining() == 0 {
+		return "", nil
+	}
+	return d.str()
+}
+
+// ValidateName rejects names that must never reach the namespace resolver.
+// VFS normally filters these, but the gateway is also reachable by arbitrary
+// TCP clients.
+func ValidateName(name string) error {
+	if name == "" {
+		return fmt.Errorf("empty name")
+	}
+	if name == "." || name == ".." {
+		return fmt.Errorf("invalid name %q", name)
+	}
+	if len(name) > 255 {
+		return fmt.Errorf("name too long")
+	}
+	if strings.ContainsAny(name, "/\x00") {
+		return fmt.Errorf("invalid name %q", name)
+	}
+	return nil
+}
+
+// ValidatePath accepts a clean, relative namespace path. The empty string is
+// the namespace root.
+func ValidatePath(path string) error {
+	if len(path) > 4096 {
+		return fmt.Errorf("path too long")
+	}
+	if strings.ContainsAny(path, "\x00") {
+		return fmt.Errorf("invalid path")
+	}
+	if strings.HasPrefix(path, "/") {
+		return fmt.Errorf("path must be relative")
+	}
+	if path == "" {
+		return nil
+	}
+	for _, part := range strings.Split(path, "/") {
+		if err := ValidateName(part); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// JoinPath appends a validated child name to a validated parent path.
+func JoinPath(parent, name string) string {
+	if parent == "" {
+		return name
+	}
+	return parent + "/" + name
+}
+
 func encodeAttr(enc *encoder, attr Attr) {
 	enc.u64(attr.Ino)
 	enc.u32(attr.Mode)
@@ -579,6 +664,7 @@ func EncodeLookupRequest(req LookupRequest) []byte {
 	var enc encoder
 	enc.objectID(req.ParentObjectID)
 	enc.str(req.Name)
+	enc.str(req.ParentPath)
 	return enc.Bytes()
 }
 
@@ -590,6 +676,9 @@ func DecodeLookupRequest(data []byte) (LookupRequest, error) {
 		return LookupRequest{}, err
 	}
 	if req.Name, err = dec.str(); err != nil {
+		return LookupRequest{}, err
+	}
+	if req.ParentPath, err = dec.optionalStr(); err != nil {
 		return LookupRequest{}, err
 	}
 	return req, nil
@@ -630,16 +719,21 @@ func DecodeLookupResponse(data []byte) (LookupResponse, error) {
 func EncodeGetAttrRequest(req GetAttrRequest) []byte {
 	var enc encoder
 	enc.objectID(req.ObjectID)
+	enc.str(req.Path)
 	return enc.Bytes()
 }
 
 func DecodeGetAttrRequest(data []byte) (GetAttrRequest, error) {
 	dec := decoder{data: data}
-	objectID, err := dec.objectID()
-	if err != nil {
+	var req GetAttrRequest
+	var err error
+	if req.ObjectID, err = dec.objectID(); err != nil {
 		return GetAttrRequest{}, err
 	}
-	return GetAttrRequest{ObjectID: objectID}, nil
+	if req.Path, err = dec.optionalStr(); err != nil {
+		return GetAttrRequest{}, err
+	}
+	return req, nil
 }
 
 func EncodeGetAttrResponse(resp GetAttrResponse) []byte {
@@ -658,7 +752,26 @@ func EncodeReadDirRequest(req ReadDirRequest) []byte {
 	enc.u64(req.Cookie)
 	enc.u32(req.MaxEntries)
 	enc.u32(req.MaxBytes)
+	enc.str(req.Path)
 	return enc.Bytes()
+}
+
+func DecodeGetAttrResponse(data []byte) (GetAttrResponse, error) {
+	dec := decoder{data: data}
+	var resp GetAttrResponse
+	var err error
+	if resp.Found, err = dec.bool(); err != nil {
+		return GetAttrResponse{}, err
+	}
+	if resp.AttrTTLMS, err = dec.u32(); err != nil {
+		return GetAttrResponse{}, err
+	}
+	if resp.Found {
+		if resp.Attr, err = decodeAttr(&dec); err != nil {
+			return GetAttrResponse{}, err
+		}
+	}
+	return resp, nil
 }
 
 func DecodeReadDirRequest(data []byte) (ReadDirRequest, error) {
@@ -675,6 +788,9 @@ func DecodeReadDirRequest(data []byte) (ReadDirRequest, error) {
 		return ReadDirRequest{}, err
 	}
 	if req.MaxBytes, err = dec.u32(); err != nil {
+		return ReadDirRequest{}, err
+	}
+	if req.Path, err = dec.optionalStr(); err != nil {
 		return ReadDirRequest{}, err
 	}
 	return req, nil
@@ -785,16 +901,21 @@ func DecodeStatFSResponse(data []byte) (StatFSResponse, error) {
 func EncodeOpenReadRequest(req OpenReadRequest) []byte {
 	var enc encoder
 	enc.objectID(req.ObjectID)
+	enc.str(req.Path)
 	return enc.Bytes()
 }
 
 func DecodeOpenReadRequest(data []byte) (OpenReadRequest, error) {
 	dec := decoder{data: data}
-	objectID, err := dec.objectID()
-	if err != nil {
+	var req OpenReadRequest
+	var err error
+	if req.ObjectID, err = dec.objectID(); err != nil {
 		return OpenReadRequest{}, err
 	}
-	return OpenReadRequest{ObjectID: objectID}, nil
+	if req.Path, err = dec.optionalStr(); err != nil {
+		return OpenReadRequest{}, err
+	}
+	return req, nil
 }
 
 func EncodeOpenReadResponse(resp OpenReadResponse) []byte {
@@ -826,6 +947,7 @@ func EncodeReadRequest(req ReadRequest) []byte {
 	enc.u64(req.HandleID)
 	enc.u64(req.Offset)
 	enc.u32(req.Length)
+	enc.str(req.Path)
 	return enc.Bytes()
 }
 
@@ -840,6 +962,9 @@ func DecodeReadRequest(data []byte) (ReadRequest, error) {
 		return ReadRequest{}, err
 	}
 	if req.Length, err = dec.u32(); err != nil {
+		return ReadRequest{}, err
+	}
+	if req.Path, err = dec.optionalStr(); err != nil {
 		return ReadRequest{}, err
 	}
 	return req, nil

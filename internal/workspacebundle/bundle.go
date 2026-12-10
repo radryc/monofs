@@ -40,6 +40,13 @@ type Operation struct {
 	Mode    int64  `json:"mode,omitempty"`
 	Content []byte `json:"content,omitempty"`
 	Target  string `json:"target,omitempty"`
+	// BlobDigest is the CAS address of the new content when the client
+	// uploaded it separately. When empty and Content is non-nil, the router
+	// computes a SHA3-256 address from Content.
+	BlobDigest string `json:"blob_digest,omitempty"`
+	// Size is the content size in bytes. It is inferred from Content when
+	// omitted.
+	Size uint64 `json:"size,omitempty"`
 }
 
 func Parse(data []byte) (*Bundle, error) {

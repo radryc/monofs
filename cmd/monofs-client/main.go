@@ -22,6 +22,7 @@ import (
 	"github.com/radryc/monofs/internal/cache"
 	"github.com/radryc/monofs/internal/client"
 	monofuse "github.com/radryc/monofs/internal/fuse"
+	"github.com/radryc/monofs/internal/pqcrypto"
 	"github.com/radryc/monofs/internal/transport"
 )
 
@@ -53,6 +54,8 @@ func main() {
 	overlayDir := flag.String("overlay", "", "Override default overlay storage location (~/.monofs/overlay)")
 	useExternalAddrs := flag.Bool("use-external-addrs", false, "Request router-advertised external node addresses (for host/WSL clients)")
 	writable := flag.Bool("writable", false, "Enable write support (changes stored client-side)")
+	pqSigningKey := flag.String("pq-signing-key", strings.TrimSpace(os.Getenv("MONOFS_PQ_SIGNING_KEY_FILE")), "Path to a hybrid Ed25519+ML-DSA-65 private key file used to sign source pushes")
+	pqKeyID := flag.String("pq-key-id", strings.TrimSpace(os.Getenv("MONOFS_PQ_KEY_ID")), "Key id for the PQ signing key (generated on first use when using --pq-signing-key)")
 	headless := flag.Bool("headless", false, "Run without mounting FUSE; serve list/read/stat/write/mkdir over the session socket")
 	noMount := flag.Bool("no-mount", false, "Alias for --headless")
 	virtualMonorepo := flag.Bool("virtual-monorepo", false, "Project a source-first workspace root that keeps dependency visible but hides doctor, guardian, guardian-system, and nested .git paths")
@@ -237,6 +240,30 @@ func main() {
 		commitMgr = monofuse.NewCommitManager(sessionMgr, c, logger.With("component", "commit"))
 		if resolvedClientID != "" {
 			commitMgr.SetPrincipalID(resolvedClientID)
+		}
+		if keyPath := strings.TrimSpace(*pqSigningKey); keyPath != "" {
+			keyID := strings.TrimSpace(*pqKeyID)
+			if keyID == "" {
+				keyID = resolvedClientID
+			}
+			if keyID == "" {
+				keyID = "monofs-client"
+			}
+			signer, signerErr := pqcrypto.LoadOrCreateSignerFile(keyPath, keyID)
+			if signerErr != nil {
+				logger.Error("failed to load PQ signing key", "path", keyPath, "error", signerErr)
+				os.Exit(1)
+			}
+			commitMgr.SetPQSigner(signer)
+			logger.Info("source push signing enabled", "key_id", signer.KeyID, "path", keyPath)
+		} else if inline := strings.TrimSpace(os.Getenv("MONOFS_PQ_SIGNING_KEY_JSON")); inline != "" {
+			signer, signerErr := pqcrypto.ParseSignerJSON([]byte(inline))
+			if signerErr != nil {
+				logger.Error("failed to parse inline PQ signing key", "error", signerErr)
+				os.Exit(1)
+			}
+			commitMgr.SetPQSigner(signer)
+			logger.Info("source push signing enabled", "key_id", signer.KeyID, "source", "MONOFS_PQ_SIGNING_KEY_JSON")
 		}
 
 		socketHandler, err = monofuse.NewSessionSocketHandler(*overlayDir, sessionMgr, commitMgr, logger.With("component", "session-socket"))

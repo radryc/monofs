@@ -128,7 +128,7 @@ flowchart TB
 | Log compactor | `cmd/monofs-logengine-compact` | none | Doctor log directory | Offline compaction |
 | Log query sidecar | `cmd/monofs-logquery` | gRPC `:9101` | reads local logengine dir | DuckDB SQL query sidecar for logs, metrics, traces, and SQL console |
 | FUSE device plugin | `cmd/k8s-fuse-device-plugin` | kubelet device plugin socket | none | Advertise `/dev/fuse` as a Kubernetes resource |
-| Kernel module | `monofs-kmod/` | none | none | Out-of-tree filesystem client speaking the native protocol |
+| Kernel module | `monofs-kmod/` | none | none | Out-of-tree read-only filesystem speaking the native protocol; pair with overlayfs for writes |
 | Native build tool | `tools/monofs-native-build` | none | output marker | Bazel genrule fallback for non-migrated repos |
 
 ### 3.1 API surface
@@ -445,7 +445,9 @@ Writable mounts (and `monofs-client --headless`) create a session automatically.
 
 ### 7.4 Native client
 
-`monofs-kmod` is an out-of-tree filesystem that speaks a custom framed TCP protocol to the router's optional native gateway. The gateway reuses the router namespace APIs (`NativeLookup`, `NativeGetAttr`, `NativeReadDir`, `NativeRead`, `NativeStatFS`) and object IDs are the first 16 bytes of `SHA-256("monofs-native-path:" + path)`. The mount requires the shared gateway token (`--native-auth-token`, default `MONOFS_TOKEN`) when the listener is enabled; the kmod sends it as `auth_token=`.
+`monofs-kmod` is an out-of-tree, read-only filesystem that speaks a custom framed TCP protocol to the router's optional native gateway. The gateway reuses the router namespace APIs (`NativeLookup`, `NativeGetAttr`, `NativeReadDir`, `NativeRead`, `NativeStatFS`) and object IDs are the first 16 bytes of `SHA-256("monofs-native-path:" + path)`. The mount requires the shared gateway token (`--native-auth-token`, default `MONOFS_TOKEN`) when the listener is enabled; the kmod sends it as `auth_token=`.
+
+The kernel client forces `SB_RDONLY` and requires `CAP_SYS_ADMIN` (no `FS_USERNS_MOUNT`). Writes are expected to land in an overlayfs upper on top of the read-only lower; `scripts/mount-monofs-kmod.sh --upper=DIR` sets that up. Each mount publishes `/sys/fs/monofs/<id>/{overlay,reset,stats}` so userspace can find the overlay upper and read request telemetry; the kmod does not enumerate overlay changes itself. The client validates reply request IDs/session IDs and frame sizes, bounds each read and readdir page, caches the namespace generation for the negotiated entry TTL, paginates readdir to EOF, and reconnects transparently after a gateway restart. Namespace requests carry a path in addition to the object ID so they can be rebound to a new session; the gateway accepts the path only when its deterministic object ID matches. See [`native-kmod.md`](native-kmod.md) for build, mount, protocol, and limitations.
 
 ## 8. Auxiliary planes
 
