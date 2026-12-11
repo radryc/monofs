@@ -136,7 +136,12 @@ type StepConfig struct {
 }
 
 type PipelineRun struct {
-	RunID        string                `json:"run_id"`
+	RunID string `json:"run_id"`
+	// Owner is the router that created the run and is allowed to advance it.
+	// Other routers read the snapshot for display but ignore task results.
+	Owner string `json:"owner,omitempty"`
+	// Revision orders snapshots so an older save cannot overwrite a newer one.
+	Revision     int64                 `json:"revision,omitempty"`
 	PipelineName string                `json:"pipeline_name"`
 	State        RunState              `json:"state"`
 	Trigger      TriggerType           `json:"trigger"`

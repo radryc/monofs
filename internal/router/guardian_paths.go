@@ -650,6 +650,17 @@ func (r *Router) GetGuardianVersion(ctx context.Context, req *pb.GetGuardianVers
 	}, nil
 }
 
+// pipelineTaskReplayWindow bounds the reconnect snapshot to recently queued
+// tasks. Claims/results are never replayed; completed work is skipped anyway.
+const pipelineTaskReplayWindow = 24 * time.Hour
+
+func isReplayablePipelineTask(logicalPath string) bool {
+	if !strings.Contains(logicalPath, "/tasks/") {
+		return false
+	}
+	return !strings.Contains(logicalPath, "/.claims/") && !strings.Contains(logicalPath, "/.results/")
+}
+
 func (r *Router) SubscribeGuardianChanges(req *pb.SubscribeGuardianChangesRequest, stream grpc.ServerStreamingServer[pb.GuardianChangeEvent]) error {
 	if _, ok := r.authenticateGuardianToken(req.GetGuardianToken()); !ok {
 		return status.Error(codes.PermissionDenied, "invalid guardian token")
@@ -677,16 +688,34 @@ func (r *Router) SubscribeGuardianChanges(req *pb.SubscribeGuardianChangesReques
 
 	// Catch-up snapshot: a worker that reconnects after a router restart or
 	// backoff would otherwise miss tasks created while it was disconnected.
-	// The snapshot is safe to replay: task claims are CAS-created, so a
-	// completed task is skipped and only pending work is executed.
+	// Replay only recent unclaimed tasks under the queue prefix; older results
+	// and claims are dead weight. Config and worker snapshots are small.
 	if req.GetIncludeInlineContent() && len(prefixes) > 0 {
 		for _, prefix := range prefixes {
+			queueReplay := strings.HasPrefix(prefix, "/.queues/pipeline")
 			versions := r.guardianVersions.ListCurrentUnderPrefix(prefix, 1000)
 			for _, version := range versions {
 				if version == nil || version.GetTombstone() {
 					continue
 				}
 				logicalPath := version.GetLogicalPath()
+				if queueReplay {
+					if !isReplayablePipelineTask(logicalPath) {
+						continue
+					}
+					if committed := version.GetCommittedAt(); committed > 0 {
+						if time.Since(time.Unix(committed, 0)) > pipelineTaskReplayWindow {
+							continue
+						}
+					}
+					claimPath := strings.Replace(logicalPath, "/tasks/", "/.claims/", 1)
+					if claim, exists := r.guardianVersions.CurrentVersion(claimPath); exists && claim != nil && !claim.Tombstone {
+						continue
+					}
+				}
+				if strings.HasPrefix(prefix, "/.pipelines") && strings.Contains(logicalPath, "/.runs/") {
+					continue
+				}
 				content, _, readErr := r.readPipelinePath(logicalPath)
 				if readErr != nil {
 					continue

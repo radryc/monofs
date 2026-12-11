@@ -18,6 +18,20 @@ import (
 const pipelinePrincipalID = "monofs-pipeline"
 const pipelineConfigsPrefix = "/.pipelines"
 const pipelineQueuesPrefix = "/.queues/pipeline"
+
+// isPipelineConfigPath excludes durable run snapshots stored alongside the
+// configs under /.pipelines/.runs/.
+func isPipelineConfigPath(logicalPath string) bool {
+	if logicalPath == pipelineConfigsPrefix {
+		return false
+	}
+	if !strings.HasPrefix(logicalPath, pipelineConfigsPrefix+"/") {
+		return false
+	}
+	rest := strings.TrimPrefix(logicalPath, pipelineConfigsPrefix+"/")
+	return rest != "" && !strings.HasPrefix(rest, ".runs/")
+}
+
 const pipelineResultsMarker = "/.results/"
 const pipelinePackagesMetaPath = "/monofs-packages.yaml"
 
@@ -49,6 +63,13 @@ func (r *Router) initPipeline(logger *slog.Logger) {
 	kvsClient := &routerKVSClient{router: r}
 	queue := pipeline.NewTaskQueue(kvsClient)
 	orch := pipeline.NewOrchestrator(queue, logger.With("component", "pipeline"))
+	// Persist run snapshots under /.pipelines/.runs/ so any router can serve
+	// run history. Ownership keeps only the creating router advancing the DAG.
+	orch.SetRunStore(pipeline.NewKVRunStore(kvsClient))
+	orch.SetOwner(strings.TrimSpace(r.config.RouterName))
+	// Prime the shared run cache and keep it fresh. Run snapshot change
+	// events update it immediately; the timer covers missed events.
+	orch.StartRunHistorySync(r.stopUI, 60*time.Second)
 	orch.SetOnRunFinished(func(run *pipeline.PipelineRun) {
 		r.onPipelineRunFinished(run, logger)
 	})
@@ -215,6 +236,9 @@ func (r *Router) loadPipelinesFromKVS(logger *slog.Logger) error {
 		}
 
 		logicalPath := version.GetLogicalPath()
+		if !isPipelineConfigPath(logicalPath) {
+			continue
+		}
 		stored, exists := r.guardianVersions.CurrentVersion(logicalPath)
 		if !exists || stored == nil || stored.Tombstone {
 			continue
@@ -269,6 +293,18 @@ func (r *Router) watchPipelinesFromKVS(logger *slog.Logger) {
 			}
 			logicalPath := event.GetLogicalPath()
 			if logicalPath == "" {
+				continue
+			}
+			if strings.Contains(logicalPath, "/.runs/") {
+				if event.GetType() == pb.ChangeType_ADDED || event.GetType() == pb.ChangeType_MODIFIED {
+					var run pipeline.PipelineRun
+					if json.Unmarshal(event.GetInlineContent(), &run) == nil && run.RunID != "" {
+						r.pipelineOrchestrator.IngestRunSnapshot(&run)
+					}
+				}
+				continue
+			}
+			if !isPipelineConfigPath(logicalPath) {
 				continue
 			}
 

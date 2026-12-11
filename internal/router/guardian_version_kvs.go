@@ -693,8 +693,13 @@ func (r *Router) publishKVSGuardianChange(ctx context.Context, b *kvsGuardianVer
 		version = record.Current.stored().ToProto()
 		version.LogicalPath = logicalPath
 		if !record.Current.Tombstone {
-			if read, _, readErr := r.readPipelinePath(logicalPath); readErr == nil {
+			// The writer caches content locally; a remote router reads once and
+			// then serves later events from the same version-keyed cache.
+			if cached, ok := r.guardianVersions.CachedContent(logicalPath, record.Current.VersionID); ok {
+				content = cached
+			} else if read, _, readErr := r.readPipelinePath(logicalPath); readErr == nil {
 				content = read
+				r.guardianVersions.CacheContent(logicalPath, record.Current.VersionID, content)
 			}
 		}
 	}
