@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -94,6 +95,10 @@ type Backend interface {
 	Current(ctx context.Context, logicalPath string) (*Record, bool, error)
 	CommitBatch(ctx context.Context, changes []Commit) ([]*pb.GuardianFileVersion, error)
 	List(ctx context.Context, logicalPath string, pageSize int32, pageToken string) ([]*pb.GuardianFileVersion, string, error)
+	// ListPrefix returns the current version of every record under prefix.
+	// It is used for replicated control-plane prefixes (pipelines, pipeline
+	// queue, workers) so every router sees the same set.
+	ListPrefix(ctx context.Context, prefix string, limit int32) ([]*pb.GuardianFileVersion, error)
 	Get(ctx context.Context, logicalPath, versionID string) (*pb.GuardianFileVersion, []byte, bool, bool, error)
 	Close() error
 }
@@ -342,6 +347,27 @@ func (s *Store) Close() {
 	}
 }
 
+// sharedGuardianPrefixes are the control-plane prefixes whose version records
+// live in the shared KVS backend. Pipeline configs, the pipeline task queue,
+// and worker heartbeats must be visible on every router: a UI request may land
+// on any replica and the workers may be connected to a different one.
+var sharedGuardianPrefixes = []string{
+	"/.pipelines",
+	"/.queues/pipeline",
+	"/.workers",
+}
+
+// IsSharedGuardianPath reports whether logicalPath belongs to a replicated
+// control-plane prefix.
+func IsSharedGuardianPath(logicalPath string) bool {
+	for _, prefix := range sharedGuardianPrefixes {
+		if logicalPath == prefix || strings.HasPrefix(logicalPath, prefix+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 // IsAssetPath reports whether logicalPath is a user-managed asset
 // (intent YAML, partition config, etc.) rather than guardian's internal
 // machinery (task queue files, claim files, result files, archive logs).
@@ -352,6 +378,9 @@ func (s *Store) Close() {
 // a read that lands on the other router see a different version, which makes
 // every optimistic CAS update fail.
 func IsAssetPath(logicalPath string) bool {
+	if IsSharedGuardianPath(logicalPath) {
+		return true
+	}
 	if strings.HasPrefix(logicalPath, "/.queues/") || strings.HasPrefix(logicalPath, "/.archive/") {
 		return false
 	}
@@ -885,9 +914,11 @@ func (s *Store) ListCurrentUnderPrefix(prefix string, limit int32) []*pb.Guardia
 		}
 		ephemeral = append(ephemeral, record.ToProto())
 	}
-	if !s.persistent() {
+	persistent := s.persistent()
+	var result []*pb.GuardianFileVersion
+	if !persistent {
 		seen := make(map[string]struct{}, len(s.current))
-		result := make([]*pb.GuardianFileVersion, 0)
+		result = make([]*pb.GuardianFileVersion, 0)
 		add := func(logicalPath string) {
 			if !strings.HasPrefix(logicalPath, prefix) {
 				return
@@ -907,35 +938,74 @@ func (s *Store) ListCurrentUnderPrefix(prefix string, limit int32) []*pb.Guardia
 		}
 		s.mu.RUnlock()
 		result = append(result, ephemeral...)
-		sort.Slice(result, func(i, j int) bool { return result[i].GetLogicalPath() < result[j].GetLogicalPath() })
-		if len(result) > int(limit) {
-			result = result[:limit]
-		}
-		return result
-	}
-	db := s.db
-	s.mu.RUnlock()
-
-	result := make([]*pb.GuardianFileVersion, 0, len(ephemeral))
-	result = append(result, ephemeral...)
-	_ = db.View(func(tx metastore.Tx) error {
-		return tx.ScanPrefix(guardianVersionsCurrentBucket, []byte(prefix), func(_, value []byte) error {
-			if len(result) >= int(limit) {
-				return metastore.ErrStopIteration
-			}
-			var record Record
-			if json.Unmarshal(value, &record) != nil || record.Tombstone {
+	} else {
+		db := s.db
+		s.mu.RUnlock()
+		result = make([]*pb.GuardianFileVersion, 0, len(ephemeral))
+		result = append(result, ephemeral...)
+		_ = db.View(func(tx metastore.Tx) error {
+			return tx.ScanPrefix(guardianVersionsCurrentBucket, []byte(prefix), func(_, value []byte) error {
+				if len(result) >= int(limit) {
+					return metastore.ErrStopIteration
+				}
+				var record Record
+				if json.Unmarshal(value, &record) != nil || record.Tombstone {
+					return nil
+				}
+				result = append(result, record.ToProto())
 				return nil
-			}
-			result = append(result, record.ToProto())
-			return nil
+			})
 		})
-	})
+	}
+
+	// Replicated control-plane prefixes are authoritative in the shared
+	// backend. Merge those records in so a list on any router returns the
+	// same pipelines/tasks/workers.
+	if IsSharedGuardianPath(prefix) {
+		result = s.mergeBackendPrefix(prefix, result, limit)
+	}
 	sort.Slice(result, func(i, j int) bool { return result[i].GetLogicalPath() < result[j].GetLogicalPath() })
 	if len(result) > int(limit) {
 		result = result[:limit]
 	}
 	return result
+}
+
+// mergeBackendPrefix merges the shared backend's current versions into a local
+// list. Backend entries win on conflict because they are the replicated copy.
+func (s *Store) mergeBackendPrefix(prefix string, local []*pb.GuardianFileVersion, limit int32) []*pb.GuardianFileVersion {
+	backend, _ := s.backendState()
+	if backend == nil {
+		return local
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	remote, err := backend.ListPrefix(ctx, prefix, limit)
+	if err != nil {
+		slog.Warn("guardian backend prefix list failed", "prefix", prefix, "error", err)
+		return local
+	}
+	if len(remote) == 0 {
+		return local
+	}
+	byPath := make(map[string]*pb.GuardianFileVersion, len(local)+len(remote))
+	for _, version := range local {
+		if version == nil || version.GetTombstone() {
+			continue
+		}
+		byPath[version.GetLogicalPath()] = version
+	}
+	for _, version := range remote {
+		if version == nil || version.GetTombstone() {
+			continue
+		}
+		byPath[version.GetLogicalPath()] = version
+	}
+	merged := make([]*pb.GuardianFileVersion, 0, len(byPath))
+	for _, version := range byPath {
+		merged = append(merged, version)
+	}
+	return merged
 }
 
 // currentRecordLocked resolves the current record without re-acquiring the

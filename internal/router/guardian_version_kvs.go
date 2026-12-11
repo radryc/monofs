@@ -436,6 +436,98 @@ func (b *kvsGuardianVersionBackend) CommitBatch(ctx context.Context, changes []g
 	return nil, fmt.Errorf("%w: guardian KVS CAS retries exhausted", guardian.ErrConflict)
 }
 
+// decodeGuardianKVSRecordName reverses guardianKVSRecordPath: the KVS record
+// directory is flat and each file name is the base64url encoding of the
+// logical path.
+func decodeGuardianKVSRecordName(name string) (string, bool) {
+	decoded, err := base64.RawURLEncoding.DecodeString(name)
+	if err != nil {
+		return "", false
+	}
+	logicalPath := string(decoded)
+	if !strings.HasPrefix(logicalPath, "/") {
+		return "", false
+	}
+	return logicalPath, true
+}
+
+// ListPrefix scans the flat record directory and returns the current version
+// for every logical path under prefix. It lets any router list replicated
+// control-plane state (pipelines, pipeline tasks, workers) from the KVS.
+func (b *kvsGuardianVersionBackend) ListPrefix(ctx context.Context, prefix string, limit int32) ([]*pb.GuardianFileVersion, error) {
+	if limit <= 0 {
+		limit = 1000
+	}
+	if b.authToken != "" {
+		ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+b.authToken)
+	}
+	candidates := b.candidates()
+	if len(candidates) == 0 {
+		return nil, fmt.Errorf("no healthy KVS node available")
+	}
+
+	var lastErr error
+	for _, candidate := range candidates {
+		client, err := b.clientFor(candidate)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		resp, err := client.ListDir(ctx, &kvsv1.ListDirRequest{
+			LogicalDir: strings.TrimSuffix(guardianKVSRecordPrefix, "/"),
+		})
+		if err != nil {
+			if status.Code(err) == codes.NotFound {
+				continue
+			}
+			lastErr = err
+			if isGuardianTransportError(err) {
+				b.router.markGuardianNodeUnhealthy(candidate.nodeID, err.Error())
+				b.dropClient(candidate.address)
+				continue
+			}
+			return nil, err
+		}
+		// A non-leader KVS member may answer from a local, empty index.
+		// Try the next candidate instead of treating that as authoritative.
+		if len(resp.GetEntries()) == 0 {
+			continue
+		}
+		result := make([]*pb.GuardianFileVersion, 0, len(resp.GetEntries()))
+		for _, entry := range resp.GetEntries() {
+			if entry.GetIsDir() {
+				continue
+			}
+			logicalPath, ok := decodeGuardianKVSRecordName(entry.GetName())
+			if !ok || !strings.HasPrefix(logicalPath, prefix) {
+				continue
+			}
+			record, _, exists, readErr := b.readRecord(ctx, logicalPath)
+			if readErr != nil {
+				lastErr = readErr
+				continue
+			}
+			if !exists || record == nil || record.Current == nil || record.Current.Tombstone {
+				continue
+			}
+			stored := record.Current.stored()
+			stored.LogicalPath = logicalPath
+			result = append(result, stored.ToProto())
+			if len(result) >= int(limit) {
+				break
+			}
+		}
+		if len(result) > 0 {
+			b.router.clearGuardianNodeFailure(candidate.nodeID)
+			return result, nil
+		}
+	}
+	if lastErr != nil {
+		return nil, lastErr
+	}
+	return nil, nil
+}
+
 func (b *kvsGuardianVersionBackend) List(ctx context.Context, logicalPath string, pageSize int32, pageToken string) ([]*pb.GuardianFileVersion, string, error) {
 	record, _, exists, err := b.readRecord(ctx, logicalPath)
 	if err != nil {
@@ -524,4 +616,89 @@ func (b *kvsGuardianVersionBackend) Close() error {
 		delete(b.clients, address)
 	}
 	return errors.Join(errs...)
+}
+
+// watchKVSGuardianChanges mirrors remote KVS version-record changes into the
+// local logical-change subscribers. Without it, a pipeline task written by
+// router-b is invisible to a worker subscribed through router-a even though
+// both read the same KVS record.
+func (r *Router) watchKVSGuardianChanges() {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		select {
+		case <-r.stopUI:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+
+	backoff := time.Second
+	for {
+		err := r.guardianVersionKVS.watchKVSRecords(ctx, r)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			r.logger.Warn("guardian KVS change watch ended", "error", err, "backoff", backoff)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+		if backoff < 30*time.Second {
+			backoff *= 2
+		}
+	}
+}
+
+func (b *kvsGuardianVersionBackend) watchKVSRecords(ctx context.Context, r *Router) error {
+	return b.withClient(ctx, func(client kvsv1.KVStoreClient) error {
+		stream, err := client.Watch(ctx, &kvsv1.WatchRequest{
+			Prefixes: []string{guardianKVSRecordPrefix},
+		})
+		if err != nil {
+			return err
+		}
+		for {
+			resp, err := stream.Recv()
+			if err != nil {
+				return err
+			}
+			event := resp.GetEvent()
+			if event == nil {
+				continue
+			}
+			name := strings.TrimPrefix(event.GetLogicalPath(), guardianKVSRecordPrefix)
+			logicalPath, ok := decodeGuardianKVSRecordName(name)
+			if !ok || !guardian.IsSharedGuardianPath(logicalPath) {
+				continue
+			}
+			r.publishKVSGuardianChange(ctx, b, logicalPath, event)
+		}
+	})
+}
+
+// publishKVSGuardianChange rebuilds the full change event (the KVS watch only
+// carries metadata) and publishes it to this router's subscribers.
+func (r *Router) publishKVSGuardianChange(ctx context.Context, b *kvsGuardianVersionBackend, logicalPath string, event *kvsv1.ChangeEvent) {
+	record, _, exists, err := b.readRecord(ctx, logicalPath)
+	if err != nil {
+		return
+	}
+	version := &pb.GuardianFileVersion{LogicalPath: logicalPath}
+	var content []byte
+	if exists && record != nil && record.Current != nil {
+		version = record.Current.stored().ToProto()
+		version.LogicalPath = logicalPath
+		if !record.Current.Tombstone {
+			if read, _, readErr := r.readPipelinePath(logicalPath); readErr == nil {
+				content = read
+			}
+		}
+	}
+	change := buildGuardianChangeEvent(version, logicalPath, pb.ChangeType(event.GetType()), event.GetBatchRevisionId(), content)
+	r.publishGuardianLogicalChange(change)
+	r.publishLegacyGuardianChange(change)
 }

@@ -675,6 +675,30 @@ func (r *Router) SubscribeGuardianChanges(req *pb.SubscribeGuardianChangesReques
 		r.guardianLogicalChangeSubsMu.Unlock()
 	}()
 
+	// Catch-up snapshot: a worker that reconnects after a router restart or
+	// backoff would otherwise miss tasks created while it was disconnected.
+	// The snapshot is safe to replay: task claims are CAS-created, so a
+	// completed task is skipped and only pending work is executed.
+	if req.GetIncludeInlineContent() && len(prefixes) > 0 {
+		for _, prefix := range prefixes {
+			versions := r.guardianVersions.ListCurrentUnderPrefix(prefix, 1000)
+			for _, version := range versions {
+				if version == nil || version.GetTombstone() {
+					continue
+				}
+				logicalPath := version.GetLogicalPath()
+				content, _, readErr := r.readPipelinePath(logicalPath)
+				if readErr != nil {
+					continue
+				}
+				event := buildGuardianChangeEvent(version, logicalPath, pb.ChangeType_ADDED, "", content)
+				if err := stream.Send(event); err != nil {
+					return err
+				}
+			}
+		}
+	}
+
 	for {
 		select {
 		case <-stream.Context().Done():

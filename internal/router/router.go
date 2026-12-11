@@ -353,6 +353,7 @@ type Router struct {
 	// Guardian persistence
 	guardianPrincipals          *guardianPrincipalStore
 	guardianVersions            *guardian.Store
+	guardianVersionKVS          *kvsGuardianVersionBackend
 	guardianRegisteredNodeRepos sync.Map // "nodeID|addr|storageID|displayPath|repoURL" -> bool
 	// guardianMutationLocks are striped locks that serialize the
 	// check -> node apply -> version commit critical section for a display
@@ -709,7 +710,9 @@ func NewRouter(cfg RouterConfig, logger *slog.Logger) *Router {
 	}
 	if strings.EqualFold(strings.TrimSpace(cfg.GuardianVersionBackend), "kvs") {
 		fallbackLocal := strings.EqualFold(strings.TrimSpace(cfg.GuardianVersionBackendFallback), "local")
-		r.guardianVersions.UseBackend(newKVSGuardianVersionBackend(r, r.guardianVersions), fallbackLocal)
+		backend := newKVSGuardianVersionBackend(r, r.guardianVersions)
+		r.guardianVersionKVS = backend
+		r.guardianVersions.UseBackend(backend, fallbackLocal)
 		logger.Info("guardian version store using KVS backend", "fallback_local", fallbackLocal)
 	}
 	// Resolve the coordinator lease mode and synchronous leadership state.
@@ -741,6 +744,13 @@ func (r *Router) Start() error {
 		// Boot the pipeline orchestrator: registers the internal principal,
 		// loads pipeline configs from /.pipelines/, and starts config watching.
 		r.initPipeline(r.logger)
+		// Replicated control-plane state (pipelines, pipeline tasks, workers)
+		// is written through the KVS. Mirror remote KVS changes into the local
+		// logical-change subscribers so a worker or watcher on this router sees
+		// writes made by another router.
+		if r.guardianVersionKVS != nil {
+			go r.watchKVSGuardianChanges()
+		}
 		go r.handleUIRequests()
 		go r.cleanupStaleClients()
 	})

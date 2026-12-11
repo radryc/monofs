@@ -4,21 +4,47 @@ import { useAutoRefresh } from '../composables/useAutoRefresh'
 import PageHeader from '../components/PageHeader.vue'
 import DataCard from '../components/DataCard.vue'
 import StatCard from '../components/StatCard.vue'
-import { Play, Clock, CheckCircle, XCircle, Hammer } from 'lucide-vue-next'
-import type { PipelineSummary, PipelineStatsData } from '../types/api'
+import { Play, Clock, CheckCircle, XCircle, Hammer, Cpu } from 'lucide-vue-next'
+import type { PipelineSummary, PipelineStatsData, WorkerSummary } from '../types/api'
 
 const pipelines = ref<PipelineSummary[]>([])
+const workers = ref<WorkerSummary[]>([])
 const stats = ref<PipelineStatsData | null>(null)
+const running = ref('')
 
 async function load() {
   try {
-    const [plResp, stResp] = await Promise.all([
+    const [plResp, stResp, wkResp] = await Promise.all([
       fetch('/api/pipelines').then(r => r.json()),
       fetch('/api/pipelines/stats').then(r => r.json()),
+      fetch('/api/pipelines/workers').then(r => r.json()),
     ])
     if (plResp?.pipelines) pipelines.value = plResp.pipelines
     if (stResp?.total_runs !== undefined) stats.value = stResp as PipelineStatsData
+    if (wkResp?.workers) workers.value = wkResp.workers
   } catch {}
+}
+
+async function run(name: string) {
+  if (running.value) return
+  running.value = name
+  try {
+    await fetch(`/api/pipelines/${encodeURIComponent(name)}/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    })
+    await load()
+  } finally {
+    running.value = ''
+  }
+}
+
+const lastSeen = (value: string) => {
+  const then = Date.parse(value)
+  if (Number.isNaN(then)) return value
+  const seconds = Math.max(0, Math.round((Date.now() - then) / 1000))
+  return seconds < 60 ? `${seconds}s ago` : `${Math.round(seconds / 60)}m ago`
 }
 
 const { loading } = useAutoRefresh(load, 10_000)
@@ -57,6 +83,33 @@ const stateColor = (state: string) => {
         :sub="'p50: ' + stats.p50_duration_ms + 'ms · p95: ' + stats.p95_duration_ms + 'ms'" />
     </div>
 
+    <DataCard :loading="loading" class="mb-6">
+      <template #header>
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-semibold text-slate-200">Pipeline Workers</h2>
+          <span class="text-xs text-slate-500">{{ workers.length }} connected</span>
+        </div>
+      </template>
+
+      <div v-if="workers.length" class="divide-y divide-slate-700/20">
+        <div
+          v-for="worker in workers"
+          :key="worker.id"
+          class="px-5 py-3 flex items-center justify-between gap-3"
+        >
+          <div class="flex items-center gap-2 min-w-0">
+            <Cpu class="w-4 h-4 text-emerald-400 shrink-0" />
+            <span class="text-sm font-mono text-slate-200 truncate">{{ worker.id }}</span>
+            <span class="text-[11px] px-1.5 py-0.5 rounded bg-slate-700/50 text-slate-300">{{ worker.type }}</span>
+          </div>
+          <div class="text-xs text-slate-500 shrink-0">seen {{ lastSeen(worker.last_seen) }}</div>
+        </div>
+      </div>
+      <div v-else class="px-6 py-8 text-center text-sm text-slate-500">
+        No workers connected. Deploy the <code class="text-violet-400">pipeline-workers</code> partition.
+      </div>
+    </DataCard>
+
     <DataCard :loading="loading">
       <template #header>
         <div class="flex items-center justify-between">
@@ -92,9 +145,11 @@ const stateColor = (state: string) => {
             </div>
           </div>
           <button
-            class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-slate-300 bg-slate-800/60 hover:bg-slate-700/60 border border-slate-700/30 transition-colors"
+            @click="run(pipeline.name)"
+            :disabled="running === pipeline.name"
+            class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-slate-300 bg-slate-800/60 hover:bg-slate-700/60 border border-slate-700/30 transition-colors disabled:opacity-50 disabled:cursor-wait"
           >
-            <Play class="w-3 h-3" /> Run
+            <Play class="w-3 h-3" /> {{ running === pipeline.name ? 'Starting…' : 'Run' }}
           </button>
         </div>
       </div>

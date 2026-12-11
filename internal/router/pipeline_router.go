@@ -216,11 +216,23 @@ func (r *Router) loadPipelinesFromKVS(logger *slog.Logger) error {
 
 		logicalPath := version.GetLogicalPath()
 		stored, exists := r.guardianVersions.CurrentVersion(logicalPath)
-		if !exists || stored.Tombstone || len(stored.Content) == 0 {
+		if !exists || stored == nil || stored.Tombstone {
 			continue
 		}
+		content := stored.Content
+		if len(content) == 0 {
+			// Asset-path records are metadata-only in the shared KVS backend.
+			// Read the content from the Guardian node (or its cache) instead
+			// of skipping configs that this router did not write.
+			loaded, _, readErr := r.readPipelinePath(logicalPath)
+			if readErr != nil {
+				logger.Warn("read pipeline config failed", "path", logicalPath, "error", readErr)
+				continue
+			}
+			content = loaded
+		}
 
-		cfg, err := pipeline.ParseConfig(stored.Content)
+		cfg, err := pipeline.ParseConfig(content)
 		if err != nil {
 			logger.Warn("skip invalid pipeline config",
 				"path", logicalPath,
@@ -243,6 +255,11 @@ func (r *Router) watchPipelinesFromKVS(logger *slog.Logger) {
 
 	sub, id := r.subscribeGuardianLogicalChanges([]string{pipelineConfigsPrefix}, true)
 	defer r.unsubscribeGuardianLogicalChanges(id)
+	// The KVS backend may not have reported healthy nodes when initPipeline
+	// first loaded configs. Re-scan periodically so a router that starts
+	// before the backend converges still registers the shared configs.
+	rescan := time.NewTicker(30 * time.Second)
+	defer rescan.Stop()
 
 	for {
 		select {
@@ -281,6 +298,10 @@ func (r *Router) watchPipelinesFromKVS(logger *slog.Logger) {
 					r.pipelineOrchestrator.UnregisterPipeline(logicalPath)
 					logger.Info("pipeline unregistered", "path", logicalPath)
 				}
+			}
+		case <-rescan.C:
+			if err := r.loadPipelinesFromKVS(logger); err != nil {
+				logger.Warn("pipeline config rescan failed", "error", err)
 			}
 		case <-r.stopUI:
 			return

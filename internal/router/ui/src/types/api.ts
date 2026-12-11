@@ -688,6 +688,8 @@ export interface IngestResponse {
   success: boolean
   message: string
   status?: string
+  display_path?: string
+  file_count?: number
 }
 
 export interface RebalanceResponse {
@@ -754,6 +756,18 @@ export interface PipelineSummary {
 
 export interface PipelineListResponse {
   pipelines: PipelineSummary[]
+}
+
+export interface WorkerSummary {
+  id: string
+  type: string
+  status: string
+  started_at?: string
+  last_seen: string
+}
+
+export interface WorkersResponse {
+  workers: WorkerSummary[]
 }
 
 export interface PipelineRunData {
