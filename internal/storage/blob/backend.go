@@ -108,6 +108,9 @@ type BlobBackend struct {
 	cloudIndexLoaded   bool
 	cloudIndexAt       time.Time
 	cloudIndexPrefixes map[string]time.Time
+	// cloudIndexRetryAt backs off a prefix whose listing failed/timed out so a
+	// cache miss does not hammer S3 with the same expensive list on every read.
+	cloudIndexRetryAt map[string]time.Time
 
 	otel blobOTelMetrics
 
@@ -180,6 +183,7 @@ func NewBlobBackend() *BlobBackend {
 		walPending:         make(map[string]struct{}),
 		cloudBlobIndex:     make(map[string]string),
 		cloudIndexPrefixes: make(map[string]time.Time),
+		cloudIndexRetryAt:  make(map[string]time.Time),
 		blobCache:          make(map[string][]byte),
 		v2Cache:            newV2Cache(),
 		blobCacheMaxBytes:  int64Env("MONOFS_FETCHER_BLOB_CACHE_BYTES", defaultBlobCacheBytes),

@@ -289,25 +289,48 @@ func (bb *BlobBackend) ensureCloudBlobIndex(ctx context.Context, storageID strin
 		return fmt.Errorf("cloud index unavailable")
 	}
 
-	prefixes := []string{"_batch/", "_loose/"}
+	// The v2 layout is addressed through shard manifests under packs/v2;
+	// _batch/_loose are legacy prefixes that can contain hundreds of thousands
+	// of tiny packs. Listing them on every read made S3 lookups (and cache
+	// misses) take minutes. Only list them for the legacy layout.
+	prefixes := []string{}
+	if bb.layoutMode != "v2" {
+		prefixes = append(prefixes, "_batch/", "_loose/")
+	}
 	if storageID == "" {
-		// Unknown storage scope: scan the whole archive namespace. This is
-		// more expensive but still bounded and only happens on demand.
+		if bb.layoutMode == "v2" {
+			// A whole-bucket scan is never appropriate; the v2 read path uses
+			// the shard manifest for this blob.
+			return nil
+		}
 		prefixes = []string{""}
 	} else if storageID != "_batch" && storageID != "_loose" {
 		prefixes = append(prefixes, storageID+"/")
+	} else if bb.layoutMode == "v2" {
+		return nil
+	}
+	if len(prefixes) == 0 {
+		return nil
 	}
 
 	for _, prefix := range prefixes {
+		now := time.Now()
 		bb.cloudIndexMu.Lock()
 		loadedAt, loaded := bb.cloudIndexPrefixes[prefix]
+		retryAt := bb.cloudIndexRetryAt[prefix]
 		bb.cloudIndexMu.Unlock()
-		if loaded && time.Since(loadedAt) < cloudIndexTTL {
+		if loaded && now.Sub(loadedAt) < cloudIndexTTL {
+			continue
+		}
+		if !retryAt.IsZero() && now.Before(retryAt) {
 			continue
 		}
 
 		objects, err := bb.listCloudObjects(ctx, prefix, 5000)
 		if err != nil {
+			bb.cloudIndexMu.Lock()
+			bb.cloudIndexRetryAt[prefix] = now.Add(time.Minute)
+			bb.cloudIndexMu.Unlock()
 			return err
 		}
 		start := time.Now()

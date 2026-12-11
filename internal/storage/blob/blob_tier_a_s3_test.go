@@ -277,6 +277,7 @@ func TestTierA_S3ArchiveUploadHeadReadDelete(t *testing.T) {
 
 func TestTierA_S3ObjectListing(t *testing.T) {
 	backend, fake := newFakeS3Backend(t)
+	backend.layoutMode = "legacy"
 	ctx := context.Background()
 	fake.mu.Lock()
 	for _, key := range []string{"sid/a.pack", "sid/a.pack.idx", "sid/b.pack", "other/c.pack", "empty-key"} {
