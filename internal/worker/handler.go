@@ -3,6 +3,7 @@ package worker
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -11,8 +12,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/radryc/monofs/internal/router/pipeline"
+	"github.com/radryc/monofs/internal/supplychain"
 	"github.com/radryc/monofs/internal/worker/executor"
 )
 
@@ -81,6 +84,8 @@ func (h *BuilderHandler) executeBuiltin(ctx context.Context, task *TaskData, ste
 		return h.builtinAffected(ctx, task, step, logWriter)
 	case strings.HasPrefix(name, "checkout"):
 		return h.builtinCheckout(ctx, step, logWriter)
+	case name == "supplychain-evaluate@v1" || name == "supplychain-evaluate":
+		return h.builtinSupplyChainEvaluate(ctx, step, logWriter)
 	default:
 		return -1, nil, fmt.Errorf("unknown builtin action: %s", step.Uses)
 	}
@@ -133,6 +138,90 @@ func (h *BuilderHandler) builtinAffected(ctx context.Context, task *TaskData, st
 func (h *BuilderHandler) builtinCheckout(ctx context.Context, step StepData, logWriter io.Writer) (int, map[string]string, error) {
 	fmt.Fprintf(logWriter, "::notice::source is at %s\n", h.mountPath)
 	return 0, nil, nil
+}
+
+// builtinSupplyChainEvaluate applies the supply-chain policy to a scanner
+// report. The scanners (gitleaks, Syft, Trivy, cosign) run as ordinary shell
+// steps; this builtin owns the decision so it is identical in CI and in
+// Guardian CHECK.
+func (h *BuilderHandler) builtinSupplyChainEvaluate(ctx context.Context, step StepData, logWriter io.Writer) (int, map[string]string, error) {
+	policy, err := h.readSupplyChainPolicy(step.With["policy"])
+	if err != nil {
+		fmt.Fprintf(logWriter, "::error::supply-chain policy: %v\n", err)
+		return -1, nil, err
+	}
+	report, err := h.readSupplyChainReport(step.With["scan"])
+	if err != nil {
+		fmt.Fprintf(logWriter, "::error::supply-chain scan report: %v\n", err)
+		return -1, nil, err
+	}
+	artifacts := supplychain.Artifacts{
+		SBOM:       step.With["sbom"] == "true",
+		Signature:  step.With["signature"] == "true",
+		Provenance: step.With["provenance"] == "true",
+	}
+	if n, convErr := strconv.Atoi(step.With["secrets"]); convErr == nil {
+		artifacts.Secrets = n
+	}
+	decision := supplychain.Evaluate(policy, report, artifacts, time.Now().UTC())
+	outputs := map[string]string{
+		"supplychain.result":  string(decision.Result),
+		"supplychain.blocked": strings.Join(decision.Blocked, ","),
+		"supplychain.reasons": strings.Join(decision.Reasons, "; "),
+	}
+	fmt.Fprintf(logWriter, "::notice::supply-chain decision: %s\n", decision.Result)
+	if decision.BlockedPublish() {
+		return 1, outputs, fmt.Errorf("supply-chain policy blocked publish: %s", strings.Join(decision.Reasons, "; "))
+	}
+	return 0, outputs, nil
+}
+
+func (h *BuilderHandler) resolveWorkspacePath(raw string) (string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return "", fmt.Errorf("path is required")
+	}
+	if filepath.IsAbs(raw) {
+		return "", fmt.Errorf("absolute path %q is not allowed", raw)
+	}
+	clean := filepath.Clean(raw)
+	if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("path %q escapes the workspace", raw)
+	}
+	return filepath.Join(h.mountPath, clean), nil
+}
+
+func (h *BuilderHandler) readSupplyChainPolicy(raw string) (supplychain.Policy, error) {
+	if strings.TrimSpace(raw) == "" {
+		return supplychain.DefaultPolicy(), nil
+	}
+	path, err := h.resolveWorkspacePath(raw)
+	if err != nil {
+		return supplychain.Policy{}, err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return supplychain.Policy{}, err
+	}
+	return supplychain.ParsePolicy(data)
+}
+
+func (h *BuilderHandler) readSupplyChainReport(raw string) (*supplychain.ScanReport, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	path, err := h.resolveWorkspacePath(raw)
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var report supplychain.ScanReport
+	if err := json.Unmarshal(data, &report); err != nil {
+		return nil, err
+	}
+	return &report, nil
 }
 
 type stepLogBuffer struct {
