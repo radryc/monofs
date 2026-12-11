@@ -1,7 +1,7 @@
 // Package policy implements the Strata access policy: a repo-managed ACL
 // (access.yaml) compiled into a versioned bundle that Guardian, MonoFS and
-// Doctor consume to decide who can see which partitions, MonoFS paths, logs
-// and traces. Metrics are always visible and are not configurable.
+// Doctor consume to decide who can see which partitions, MonoFS paths, logs,
+// traces, and metrics.
 package policy
 
 import (
@@ -16,13 +16,14 @@ const (
 	ScopePartitions = "partitions"
 	ScopeLogs       = "logs"
 	ScopeTraces     = "traces"
+	ScopeMetrics    = "metrics"
 	ScopeSQL        = "sql"
 	ScopeMonoFS     = "monofs"
 	ScopeAudit      = "audit"
 )
 
-// AllScopes lists the configurable scopes (metrics deliberately excluded).
-var AllScopes = []string{ScopePartitions, ScopeLogs, ScopeTraces, ScopeSQL, ScopeMonoFS, ScopeAudit}
+// AllScopes lists every configurable scope.
+var AllScopes = []string{ScopePartitions, ScopeLogs, ScopeTraces, ScopeMetrics, ScopeSQL, ScopeMonoFS, ScopeAudit}
 
 // Signal is a telemetry signal for read decisions.
 type Signal string
@@ -39,6 +40,7 @@ type Defaults struct {
 	Partitions bool `json:"partitions"`
 	Logs       bool `json:"logs"`
 	Traces     bool `json:"traces"`
+	Metrics    bool `json:"metrics"`
 	SQL        bool `json:"sql"`
 	MonoFS     bool `json:"monofs"`
 	Audit      bool `json:"audit"`
@@ -53,6 +55,8 @@ func (d Defaults) allows(scope string) bool {
 		return d.Logs
 	case ScopeTraces:
 		return d.Traces
+	case ScopeMetrics:
+		return d.Metrics
 	case ScopeSQL:
 		return d.SQL
 	case ScopeMonoFS:
@@ -81,6 +85,7 @@ type Grant struct {
 	Partitions []string       `json:"partitions,omitempty"`
 	Logs       []string       `json:"logs,omitempty"`
 	Traces     []string       `json:"traces,omitempty"`
+	Metrics    []string       `json:"metrics,omitempty"`
 	SQL        []string       `json:"sql,omitempty"`
 	MonoFS     []string       `json:"monofs,omitempty"`
 	Audit      []string       `json:"audit,omitempty"`
@@ -404,6 +409,42 @@ func (p *Policy) CanReadSQL(id authz.Identity, partition string) bool {
 	return p.can(id, ScopeSQL, partition)
 }
 
+// CanReadMetrics reports whether the identity may query metrics for the
+// partition. Unlike CanReadSignal it is scope-aware: the metrics scope is a
+// first-class grant, default-deny in enforce mode.
+func (p *Policy) CanReadMetrics(id authz.Identity, partition string) bool {
+	return p.can(id, ScopeMetrics, partition)
+}
+
+// VisibleMetricsPartitions returns the partition names the identity may query
+// metrics for. When the grants include a wildcard the second return is true.
+func (p *Policy) VisibleMetricsPartitions(id authz.Identity) ([]string, bool) {
+	if p == nil || id.IsAnonymous() {
+		return nil, false
+	}
+	if p.IsAdmin(id) {
+		return nil, true
+	}
+	if p.denied(id, ScopeMetrics) {
+		return nil, false
+	}
+	seen := map[string]bool{}
+	for _, g := range p.matching(id) {
+		for _, name := range g.Metrics {
+			if name == "*" {
+				return nil, true
+			}
+			seen[name] = true
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for name := range seen {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out, false
+}
+
 // CanReadAudit reports whether the identity may read the immutable audit trail.
 // Unlike telemetry scopes, this is a global capability rather than a partition
 // read: a grant lists "*" or the deployment name.
@@ -608,6 +649,8 @@ func (p *Policy) can(id authz.Identity, scope, partition string) bool {
 			list = g.Logs
 		case ScopeTraces:
 			list = g.Traces
+		case ScopeMetrics:
+			list = g.Metrics
 		case ScopeSQL:
 			list = g.SQL
 		case ScopeAudit:

@@ -32,7 +32,7 @@ func tierAPolicy() *Policy {
 }
 
 func TestTierA_DefaultsAllows(t *testing.T) {
-	d := Defaults{Partitions: true, Logs: true, Traces: true, SQL: true, MonoFS: true, Audit: true}
+	d := Defaults{Partitions: true, Logs: true, Traces: true, Metrics: true, SQL: true, MonoFS: true, Audit: true}
 	for _, scope := range AllScopes {
 		if !d.allows(scope) {
 			t.Errorf("allows(%q) = false", scope)
