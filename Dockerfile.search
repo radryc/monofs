@@ -36,7 +36,7 @@ RUN git init /kvs && \
 RUN set -eu; \
     tmp_output="$(mktemp)"; \
     trap 'rm -f "$tmp_output"' EXIT; \
-    retryable_re='TLS handshake timeout|i/o timeout|connection reset by peer|connection refused|no such host|temporary failure in name resolution|context deadline exceeded|dial tcp|proxyconnect tcp|unexpected EOF|EOF|Client\.Timeout exceeded'; \
+    retryable_re='TLS handshake timeout|i/o timeout|connection reset by peer|connection refused|no such host|temporary failure in name resolution|context deadline exceeded|dial tcp|proxyconnect tcp|unexpected EOF|EOF|Client\.Timeout exceeded|stream error|INTERNAL_ERROR|http2'; \
     for attempt in 1 2 3; do \
         if GONOSUMDB='*' GODEBUG=http2client=0 GOPROXY=https://proxy.golang.org,direct go mod download >"$tmp_output" 2>&1; then \
             cat "$tmp_output"; \
