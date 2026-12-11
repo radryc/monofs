@@ -64,6 +64,12 @@ func TestGuardianPathMappingRoundTrip(t *testing.T) {
 			relative:    ".runs/runbook/run-1.json",
 		},
 		{
+			name:        "supply-chain attestation file",
+			logicalPath: "/.supplychain/demo/acme/app/sha256:abc/attestation.json",
+			displayPath: "guardian-system",
+			relative:    ".supplychain/demo/acme/app/sha256:abc/attestation.json",
+		},
+		{
 			name:        "display profile file",
 			logicalPath: "/.display/profiles/engineering.json",
 			displayPath: "guardian-system",

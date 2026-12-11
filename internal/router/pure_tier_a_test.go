@@ -87,6 +87,7 @@ func TestTierAGuardianPathMapperTable(t *testing.T) {
 		{"guardian-system", ".display/x", "/.display/x", false},
 		{"guardian-system", ".runbooks/demo.yaml", "/.runbooks/demo.yaml", false},
 		{"guardian-system", ".runs/runbook/run-1.json", "/.runs/runbook/run-1.json", false},
+		{"guardian-system", ".supplychain/demo/app/sha256:abc/attestation.json", "/.supplychain/demo/app/sha256:abc/attestation.json", false},
 		{"doctor/v1", "", "/doctor/v1", false},
 		{"doctor/v1", "a.yaml", "/doctor/v1/a.yaml", false},
 		{"doctor", "", "", true},
