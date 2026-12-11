@@ -483,10 +483,10 @@ func (r *Router) buildRoutersData() *RoutersData {
 		}
 	}
 
-	client, clientErr := r.config.Transport.HTTPClient(&http.Client{Timeout: 1500 * time.Millisecond})
+	client, clientErr := r.config.Transport.HTTPClient(&http.Client{Timeout: 6 * time.Second})
 	if clientErr != nil {
 		r.logger.Warn("failed to configure peer http transport", "error", clientErr)
-		client = &http.Client{Timeout: 1500 * time.Millisecond}
+		client = &http.Client{Timeout: 6 * time.Second}
 	}
 	r.mu.RLock()
 	peerToken := strings.TrimSpace(r.peerRouterToken)
@@ -574,7 +574,7 @@ func normalizeRouterURL(raw string) (string, error) {
 }
 
 func fetchRouterStatus(client *http.Client, baseURL, bearerToken string) (*StatusData, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/api/status", nil)
 	if err != nil {
@@ -599,7 +599,7 @@ func fetchRouterStatus(client *http.Client, baseURL, bearerToken string) (*Statu
 }
 
 func fetchRouterRepositories(client *http.Client, baseURL, bearerToken string) (*RepositoriesData, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/api/repositories", nil)
 	if err != nil {
