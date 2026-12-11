@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/radryc/monofs/internal/router/pipeline"
-	"github.com/radryc/monofs/internal/supplychain"
+	"github.com/radryc/monofs/pkg/supplychain"
 	"github.com/radryc/monofs/internal/worker/executor"
 )
 
