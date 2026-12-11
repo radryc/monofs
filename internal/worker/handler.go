@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/radryc/monofs/internal/router/pipeline"
-	"github.com/radryc/monofs/pkg/supplychain"
 	"github.com/radryc/monofs/internal/worker/executor"
+	"github.com/radryc/monofs/pkg/supplychain"
 )
 
 type BuilderHandler struct {
@@ -155,19 +155,28 @@ func (h *BuilderHandler) builtinSupplyChainEvaluate(ctx context.Context, step St
 		fmt.Fprintf(logWriter, "::error::supply-chain scan report: %v\n", err)
 		return -1, nil, err
 	}
+	sbom, err := h.readSupplyChainSBOM(step.With["sbom"])
+	if err != nil {
+		fmt.Fprintf(logWriter, "::error::supply-chain sbom: %v\n", err)
+		return -1, nil, err
+	}
+	secrets, err := h.readSupplyChainSecrets(step.With["secrets"])
+	if err != nil {
+		fmt.Fprintf(logWriter, "::error::supply-chain secrets report: %v\n", err)
+		return -1, nil, err
+	}
 	artifacts := supplychain.Artifacts{
-		SBOM:       step.With["sbom"] == "true",
+		SBOM:       sbom,
 		Signature:  step.With["signature"] == "true",
 		Provenance: step.With["provenance"] == "true",
-	}
-	if n, convErr := strconv.Atoi(step.With["secrets"]); convErr == nil {
-		artifacts.Secrets = n
+		Secrets:    secrets,
 	}
 	decision := supplychain.Evaluate(policy, report, artifacts, time.Now().UTC())
 	outputs := map[string]string{
 		"supplychain.result":  string(decision.Result),
 		"supplychain.blocked": strings.Join(decision.Blocked, ","),
 		"supplychain.reasons": strings.Join(decision.Reasons, "; "),
+		"supplychain.secrets": strconv.Itoa(secrets),
 	}
 	fmt.Fprintf(logWriter, "::notice::supply-chain decision: %s\n", decision.Result)
 	if decision.BlockedPublish() {
@@ -203,6 +212,63 @@ func (h *BuilderHandler) readSupplyChainPolicy(raw string) (supplychain.Policy, 
 		return supplychain.Policy{}, err
 	}
 	return supplychain.ParsePolicy(data)
+}
+
+// readSupplyChainSecrets accepts either a finding count or the path to a
+// gitleaks JSON report (array or {"findings": [...]} wrapper).
+func (h *BuilderHandler) readSupplyChainSecrets(raw string) (int, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, nil
+	}
+	if n, err := strconv.Atoi(raw); err == nil {
+		if n < 0 {
+			return 0, fmt.Errorf("secret finding count must not be negative")
+		}
+		return n, nil
+	}
+	path, err := h.resolveWorkspacePath(raw)
+	if err != nil {
+		return 0, err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, err
+	}
+	var findings []json.RawMessage
+	if err := json.Unmarshal(data, &findings); err == nil {
+		return len(findings), nil
+	}
+	var wrapped struct {
+		Findings []json.RawMessage `json:"findings"`
+	}
+	if err := json.Unmarshal(data, &wrapped); err != nil {
+		return 0, fmt.Errorf("decode gitleaks report: %w", err)
+	}
+	return len(wrapped.Findings), nil
+}
+
+// readSupplyChainSBOM accepts a boolean or the path to a Syft SBOM. Any
+// non-empty report counts as present; the builtin does not parse the format.
+func (h *BuilderHandler) readSupplyChainSBOM(raw string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "false":
+		return false, nil
+	case "true":
+		return true, nil
+	}
+	path, err := h.resolveWorkspacePath(raw)
+	if err != nil {
+		return false, err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		return false, fmt.Errorf("sbom report is empty")
+	}
+	return true, nil
 }
 
 func (h *BuilderHandler) readSupplyChainReport(raw string) (*supplychain.ScanReport, error) {

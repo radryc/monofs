@@ -1,0 +1,40 @@
+name: supplychain
+on:
+  push:
+    branches: [main]
+jobs:
+  scan:
+    runs-on: builder
+    timeout-minutes: 20
+    steps:
+      - name: write policy
+        run: |
+          mkdir -p .supplychain
+          cat > .supplychain/policy.yaml <<'POL'
+          version: 1
+          mode: report
+          require:
+            sbom: true
+          vulnerabilities:
+            maxSeverity: high
+          secrets:
+            blockOnFind: true
+          POL
+
+      - name: scanners
+        run: |
+          # Scanners always exit 0 here; the evaluate step owns the gate.
+          gitleaks detect --no-git --source . \
+            --report-format json --report-path .supplychain/secrets.json || true
+          syft dir:. -o spdx-json=.supplychain/sbom.json
+          trivy fs --format json --output .supplychain/scan.json \
+            --exit-code 0 .
+
+      - name: evaluate policy
+        id: policy
+        uses: monofs/supplychain-evaluate@v1
+        with:
+          policy: .supplychain/policy.yaml
+          scan: .supplychain/scan.json
+          sbom: .supplychain/sbom.json
+          secrets: .supplychain/secrets.json

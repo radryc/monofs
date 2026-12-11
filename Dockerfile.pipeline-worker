@@ -137,7 +137,24 @@ RUN apk add --no-cache \
     bash \
     git \
     curl \
-    jq
+    jq \
+    tar
+
+# Supply-chain scanners used by monofs/supplychain-evaluate pipeline stages.
+# The builtin consumes the JSON reports these tools produce.
+ARG GITLEAKS_VERSION=8.30.1
+ARG SYFT_VERSION=1.57.2
+ARG TRIVY_VERSION=0.77.0
+ARG COSIGN_VERSION=3.1.6
+RUN curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+        | tar -xz -C /usr/local/bin gitleaks \
+    && curl -sSfL "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz" \
+        | tar -xz -C /usr/local/bin syft \
+    && curl -sSfL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
+        | tar -xz -C /usr/local/bin trivy \
+    && curl -sSfL "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-amd64" \
+        -o /usr/local/bin/cosign \
+    && chmod +x /usr/local/bin/cosign
 
 # The worker instruments its MonoFS gRPC clients manually
 # (internal/telemetry.NewGRPCClientStatsHandler). otelc's auto gRPC client
