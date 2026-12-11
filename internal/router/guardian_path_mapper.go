@@ -70,7 +70,7 @@ func mapGuardianLogicalPath(logicalPath string) (guardianPhysicalPath, error) {
 			RelativePath: relativePath,
 			StorageID:    sharding.GenerateStorageID(displayPath),
 		}, nil
-	case ".queues", ".archive", ".scans", ".pipelines", ".workers", ".registry", ".access", ".display":
+	case ".queues", ".archive", ".scans", ".pipelines", ".workers", ".registry", ".access", ".display", ".runbooks", ".runs":
 		displayPath := "guardian-system"
 		relativePath := cleanGuardianRelativePath(trimmed)
 		return guardianPhysicalPath{
@@ -93,7 +93,7 @@ func guardianLogicalPathFromPhysical(displayPath, relativePath string) (string, 
 		if relativePath == "" {
 			return "", fmt.Errorf("guardian-system root cannot be converted without a relative path")
 		}
-		if strings.HasPrefix(relativePath, ".queues/") || strings.HasPrefix(relativePath, ".archive/") || strings.HasPrefix(relativePath, ".scans/") || strings.HasPrefix(relativePath, ".pipelines/") || strings.HasPrefix(relativePath, ".workers/") || strings.HasPrefix(relativePath, ".registry/") || strings.HasPrefix(relativePath, ".access/") || strings.HasPrefix(relativePath, ".display/") {
+		if strings.HasPrefix(relativePath, ".queues/") || strings.HasPrefix(relativePath, ".archive/") || strings.HasPrefix(relativePath, ".scans/") || strings.HasPrefix(relativePath, ".pipelines/") || strings.HasPrefix(relativePath, ".workers/") || strings.HasPrefix(relativePath, ".registry/") || strings.HasPrefix(relativePath, ".access/") || strings.HasPrefix(relativePath, ".display/") || strings.HasPrefix(relativePath, ".runbooks/") || strings.HasPrefix(relativePath, ".runs/") {
 			return "/" + relativePath, nil
 		}
 	case strings.HasPrefix(displayPath, "doctor/"):
