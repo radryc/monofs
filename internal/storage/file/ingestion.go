@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/go-git/go-git/v6"
@@ -18,6 +19,7 @@ import (
 
 type FileIngestionBackend struct {
 	repoMgr      *gitpkg.RepoManager
+	managerDir   string
 	repo         *git.Repository
 	branch       string
 	repoID       string
@@ -56,37 +58,46 @@ func (f *FileIngestionBackend) Initialize(ctx context.Context, sourceURL string,
 		f.repoID = filepath.Base(sourceURL)
 	}
 
-	gitDir := filepath.Join(sourceURL, ".git")
-	gitInfo, err := os.Stat(gitDir)
-	if err == nil && gitInfo.IsDir() {
+	// PlainOpen handles normal worktrees (.git directory), worktrees that use
+	// a .git file, and bare repositories. Fall back to a plain directory walk
+	// when the path is not a repository.
+	repo, err := git.PlainOpen(sourceURL)
+	if err == nil {
 		f.isGitRepo = true
-		return f.initializeGit(ctx, config)
+		return f.initializeGit(ctx, repo, config)
 	}
 
 	f.isGitRepo = false
 	return f.initializePlain(config)
 }
 
-func (f *FileIngestionBackend) initializeGit(ctx context.Context, config map[string]string) error {
-	repo, err := git.PlainOpen(f.sourceDir)
-	if err != nil {
-		return fmt.Errorf("failed to open local git repo at %q: %w", f.sourceDir, err)
-	}
+func (f *FileIngestionBackend) initializeGit(ctx context.Context, repo *git.Repository, config map[string]string) error {
 	f.repo = repo
 
-	headRef, err := repo.Head()
-	if err != nil {
-		return fmt.Errorf("failed to get HEAD ref: %w", err)
-	}
-	f.branch = headRef.Name().Short()
-
-	repoMgr, err := gitpkg.NewRepoManager("/tmp/monofs-file-ingestion-" + f.repoID)
+	f.managerDir = "/tmp/monofs-file-ingestion-" + f.repoID
+	repoMgr, err := gitpkg.NewRepoManager(f.managerDir)
 	if err != nil {
 		return fmt.Errorf("failed to create repo manager: %w", err)
 	}
 	f.repoMgr = repoMgr
 
-	commit, err := repo.CommitObject(headRef.Hash())
+	// Honour an explicit --ref (branch, tag, or commit SHA) for local
+	// repositories; otherwise use whatever HEAD points at.
+	branch := strings.TrimSpace(config["branch"])
+	if branch == "" {
+		headRef, err := repo.Head()
+		if err != nil {
+			return fmt.Errorf("failed to get HEAD ref: %w", err)
+		}
+		branch = headRef.Name().Short()
+	}
+	hash, err := f.repoMgr.ResolveCommit(repo, branch)
+	if err != nil {
+		return fmt.Errorf("failed to resolve ref %q: %w", branch, err)
+	}
+	f.branch = branch
+
+	commit, err := repo.CommitObject(hash)
 	if err != nil {
 		return fmt.Errorf("failed to get commit: %w", err)
 	}
@@ -120,10 +131,8 @@ func (f *FileIngestionBackend) walkGit(ctx context.Context, fn func(storage.File
 	var commitHash, commitMessage string
 	var commitTime int64
 
-	ref, err := f.repo.Head()
-	if err == nil {
-		commit, err := f.repo.CommitObject(ref.Hash())
-		if err == nil {
+	if hash, err := f.repoMgr.ResolveCommit(f.repo, f.branch); err == nil {
+		if commit, err := f.repo.CommitObject(hash); err == nil {
 			commitHash = commit.Hash.String()
 			commitTime = commit.Committer.When.Unix()
 			commitMessage = commit.Message
@@ -252,8 +261,8 @@ func (f *FileIngestionBackend) getMetadataPlain(filePath string) (*storage.FileM
 }
 
 func (f *FileIngestionBackend) Cleanup() error {
-	if f.repoMgr != nil {
-		return f.repoMgr.CleanupRepo(f.repoID)
+	if f.managerDir != "" {
+		return os.RemoveAll(f.managerDir)
 	}
 	return nil
 }

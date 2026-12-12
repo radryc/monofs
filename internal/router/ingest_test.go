@@ -274,3 +274,42 @@ func TestValidateGitRef(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeLocalSource(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "plain path", in: "/srv/repos/myrepo", want: "/srv/repos/myrepo"},
+		{name: "file url", in: "file:///srv/repos/myrepo", want: "/srv/repos/myrepo"},
+		{name: "trim space", in: "  /srv/repo  ", want: "/srv/repo"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := normalizeLocalSource(tt.in); got != tt.want {
+				t.Fatalf("normalizeLocalSource(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestLocalSourceDisplayPath(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "absolute path", in: "/srv/repos/myrepo", want: "myrepo"},
+		{name: "file url", in: "file:///srv/repos/myrepo", want: "myrepo"},
+		{name: "trailing slash", in: "/srv/repos/myrepo/", want: "myrepo"},
+		{name: "root", in: "/", want: "local-source"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := localSourceDisplayPath(tt.in); got != tt.want {
+				t.Fatalf("localSourceDisplayPath(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}

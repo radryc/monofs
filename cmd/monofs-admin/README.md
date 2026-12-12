@@ -222,7 +222,7 @@ Ingest a Git repository, file path, or S3 prefix into the MonoFS cluster.
 | `--source` | Git URL, file path, or S3 bucket | - | Yes |
 | `--ref` | Git branch/tag/SHA (or S3 prefix) | `main` for Git | No |
 | `--source-id` | Custom source/display ID | Auto-generated | No |
-| `--ingestion-type` | `git`, `s3`, or `file` | `git` | No |
+| `--ingestion-type` | `git`, `s3`, or `file` | auto-detect (`file` for an existing local directory, otherwise `git`) | No |
 | `--fetch-type` | `blob` or `git` (other values fall back to `blob`) | `blob` | No |
 | `--replicate-data` | Replicate blob data to the fetch backend during ingest | `false` | No |
 | `--client-id` | Client ID for the ingestion whitelist | - | No |
@@ -249,13 +249,24 @@ fail `Unauthenticated` against the default configuration.
   --token="$MONOFS_ROUTER_TOKEN"
 ```
 
-**File ingestion:**
+**File ingestion (local directory or local Git repository):**
 ```bash
+# Explicit backend
 ./bin/monofs-admin ingest \
   --source=/srv/configs \
   --ingestion-type=file \
   --source-id=configs
+
+# The backend is auto-detected when --source is an existing local directory
+./bin/monofs-admin ingest --source=/home/me/src/myrepo --source-id=myrepo
 ```
+
+The path is resolved on the **router** host. When the router runs elsewhere
+(for example in Kubernetes), the router cannot see your laptop's filesystem.
+Use **Ingest → Local Directory → Upload from this computer** in the web UI,
+which uploads the folder's working tree to the router. Local Git repositories
+ingested by path keep their branch/commit metadata; browser uploads skip
+`.git` and are stored as a plain file tree.
 
 **Output:**
 ```

@@ -140,10 +140,10 @@ IngestRepository (internal/router/ingest.go)
 
 `POST /api/ingest/file` (`handleIngestFileUpload`):
 
-1. Parse multipart with a 500 MiB memory threshold (not a total request cap).
-2. Create `/tmp/monofs-upload-*`.
-3. Write each `header.Filename` with `filepath.Join(tempDir, name)`; no explicit `filepath.Base`.
-4. Ingest the temp directory as `INGESTION_FILE`. Local filesystem ingestion must be enabled on the router (`--local-ingest`, default true).
+1. Apply the ingestion whitelist, then parse multipart with a 500 MiB memory threshold (not a total request cap).
+2. Require `--local-ingest` (default true), authorise the display path with the same policy as `/api/ingest`, and reject `../`/absolute entry paths.
+3. Create `/tmp/monofs-upload-*`; pair each `files` part with its repeated `paths` field (browser folder uploads need this because `FileHeader.Filename` is reduced to a base name), strip the common top-level folder, and write the tree.
+4. Ingest the temp directory as `INGESTION_FILE`.
 5. Delete the temp directory when the goroutine finishes.
 
 ### 3.3 Guardian partition injection

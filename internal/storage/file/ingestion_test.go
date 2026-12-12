@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/go-git/go-git/v6"
+	gitplumbing "github.com/go-git/go-git/v6/plumbing"
 	"github.com/go-git/go-git/v6/plumbing/object"
 
 	"github.com/radryc/monofs/internal/storage"
@@ -252,5 +253,82 @@ func TestCleanupWithoutGitRepo(t *testing.T) {
 	backend := &FileIngestionBackend{}
 	if err := backend.Cleanup(); err != nil {
 		t.Fatalf("Cleanup: %v", err)
+	}
+}
+
+func TestGitRepositoryRefSelection(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	repo, err := git.PlainInit(dir, false)
+	if err != nil {
+		t.Fatalf("PlainInit: %v", err)
+	}
+	wt, err := repo.Worktree()
+	if err != nil {
+		t.Fatalf("Worktree: %v", err)
+	}
+	sig := &object.Signature{Name: "tester", Email: "tester@example.com", When: time.Now()}
+
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := wt.Add("a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := wt.Commit("initial commit", &git.CommitOptions{Author: sig}); err != nil {
+		t.Fatal(err)
+	}
+
+	head, err := repo.Head()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wt.Checkout(&git.CheckoutOptions{
+		Branch: gitplumbing.NewBranchReferenceName("feature"),
+		Create: true,
+		Hash:   head.Hash(),
+	}); err != nil {
+		t.Fatalf("Checkout: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "b.txt"), []byte("b"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := wt.Add("b.txt"); err != nil {
+		t.Fatal(err)
+	}
+	featureCommit, err := wt.Commit("feature commit", &git.CommitOptions{Author: sig})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	backend := NewFileIngestionBackend().(*FileIngestionBackend)
+	config := map[string]string{
+		"repo_id": fmt.Sprintf("ref-%d", time.Now().UnixNano()),
+		"branch":  "feature",
+	}
+	if err := backend.Initialize(ctx, dir, config); err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+	defer backend.Cleanup()
+
+	if backend.branch != "feature" {
+		t.Fatalf("branch = %q, want feature", backend.branch)
+	}
+	if config["commit_hash"] != featureCommit.String() {
+		t.Fatalf("commit_hash = %q, want %q", config["commit_hash"], featureCommit)
+	}
+	if config["commit_message"] != "feature commit" {
+		t.Fatalf("commit_message = %q", config["commit_message"])
+	}
+
+	found := map[string]bool{}
+	if err := backend.WalkFiles(ctx, func(meta storage.FileMetadata) error {
+		found[meta.Path] = true
+		return nil
+	}); err != nil {
+		t.Fatalf("WalkFiles: %v", err)
+	}
+	if !found["a.txt"] || !found["b.txt"] {
+		t.Fatalf("walked files = %v, want a.txt and b.txt", found)
 	}
 }

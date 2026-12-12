@@ -10,11 +10,13 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/pprof"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -326,6 +328,29 @@ func (r *Router) handleIngest(w http.ResponseWriter, req *http.Request) {
 		fetchType = "git"
 	}
 
+	if ingestionType == "file" {
+		if !r.config.AllowLocalIngest {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"success": false,
+				"message": "local filesystem ingestion is disabled on this router (--local-ingest=false)",
+			})
+			return
+		}
+		source = normalizeLocalSource(source)
+		info, err := os.Stat(source)
+		if err != nil || !info.IsDir() {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"success": false,
+				"message": fmt.Sprintf("path %q is not a directory on the router host; use folder upload for files on your machine", source),
+			})
+			return
+		}
+	}
+
 	// Guardian ingestion is not allowed through the UI — use the guardian API
 	if ingestionType == "guardian" {
 		w.Header().Set("Content-Type", "application/json")
@@ -359,7 +384,11 @@ func (r *Router) handleIngest(w http.ResponseWriter, req *http.Request) {
 	// inside IngestRepository; the authoritative check still runs there.
 	displayPath := sourceID
 	if displayPath == "" {
-		displayPath = normalizeRepoID(source)
+		if ingestReq.IngestionType == pb.IngestionType_INGESTION_FILE {
+			displayPath = localSourceDisplayPath(source)
+		} else {
+			displayPath = normalizeRepoID(source)
+		}
 	}
 	if err := r.authorizeIngest(req.Context(), ingestReq, displayPath); err != nil {
 		r.logger.Warn("ingest rejected before start",
@@ -406,6 +435,23 @@ func (r *Router) handleIngestFileUpload(w http.ResponseWriter, req *http.Request
 		return
 	}
 
+	// Enforce the ingestion whitelist before touching the upload.
+	if r.whitelist.Enabled() {
+		clientID := req.FormValue("client_id")
+		if clientID == "" {
+			clientID = req.Header.Get("X-Client-ID")
+		}
+		if !r.whitelist.IsAllowed(clientID) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			json.NewEncoder(w).Encode(map[string]any{
+				"success": false,
+				"message": fmt.Sprintf("client %q is not whitelisted for ingestion", clientID),
+			})
+			return
+		}
+	}
+
 	if err := req.ParseMultipartForm(500 << 20); err != nil {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
@@ -415,9 +461,69 @@ func (r *Router) handleIngestFileUpload(w http.ResponseWriter, req *http.Request
 		})
 		return
 	}
+	if req.MultipartForm != nil {
+		// Remove spooled multipart temp files once the request is done.
+		defer req.MultipartForm.RemoveAll()
+	}
 
-	sourceID := req.FormValue("source_id")
-	ref := req.FormValue("ref")
+	if !r.config.AllowLocalIngest {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]any{
+			"success": false,
+			"message": "local filesystem ingestion is disabled on this router (--local-ingest=false)",
+		})
+		return
+	}
+
+	sourceID := strings.Trim(strings.TrimSpace(req.FormValue("source_id")), "/")
+	ref := strings.TrimSpace(req.FormValue("ref"))
+
+	uploads := collectUploadEntries(req)
+	if len(uploads) == 0 {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]any{
+			"success": false,
+			"message": "no files were uploaded",
+		})
+		return
+	}
+
+	// Folder uploads put a common root directory in front of every relative
+	// path (for example "myrepo/src/main.go"). Strip it so the files land at
+	// the root of the display path instead of under an extra directory.
+	rootName := commonUploadRoot(uploads)
+	if sourceID == "" {
+		sourceID = rootName
+	}
+	if sourceID == "" {
+		sourceID = "uploaded-" + time.Now().UTC().Format("20060102-150405")
+	}
+	if err := reservedManagedDisplayPathConflict(sourceID, pb.IngestionType_INGESTION_FILE); err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]any{"success": false, "message": err.Error()})
+		return
+	}
+
+	ingestReq := &pb.IngestRequest{
+		Source:        "",
+		Ref:           ref,
+		SourceId:      sourceID,
+		IngestionType: pb.IngestionType_INGESTION_FILE,
+		FetchType:     pb.SourceType_SOURCE_TYPE_BLOB,
+		IngestionConfig: map[string]string{
+			"source_id": sourceID,
+		},
+	}
+	if err := r.authorizeIngest(req.Context(), ingestReq, sourceID); err != nil {
+		r.logger.Warn("upload ingestion rejected", "source_id", sourceID, "error", err)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		json.NewEncoder(w).Encode(map[string]any{"success": false, "message": err.Error()})
+		return
+	}
 
 	tempDir, err := os.MkdirTemp("/tmp", "monofs-upload-")
 	if err != nil {
@@ -431,43 +537,53 @@ func (r *Router) handleIngestFileUpload(w http.ResponseWriter, req *http.Request
 	}
 
 	fileCount := 0
-	for _, headers := range req.MultipartForm.File {
-		for _, header := range headers {
-			relPath := header.Filename
-			if relPath == "" {
-				continue
-			}
-
-			destPath := filepath.Join(tempDir, relPath)
-			if err := os.MkdirAll(filepath.Dir(destPath), 0755); err != nil {
-				r.logger.Error("failed to create upload subdirectory", "path", filepath.Dir(destPath), "error", err)
-				continue
-			}
-
-			src, err := header.Open()
-			if err != nil {
-				r.logger.Error("failed to open uploaded file", "name", header.Filename, "error", err)
-				continue
-			}
-
-			dst, err := os.Create(destPath)
-			if err != nil {
-				src.Close()
-				r.logger.Error("failed to create destination file", "path", destPath, "error", err)
-				continue
-			}
-
-			_, copyErr := io.Copy(dst, src)
-			src.Close()
-			dst.Close()
-
-			if copyErr != nil {
-				r.logger.Error("failed to write uploaded file", "path", destPath, "error", copyErr)
-				continue
-			}
-
-			fileCount++
+	for _, upload := range uploads {
+		relPath, ok := cleanUploadRelPath(upload.path)
+		if !ok {
+			r.logger.Warn("skipping unsafe upload path", "path", upload.path)
+			continue
 		}
+		if rootName != "" {
+			if relPath == rootName {
+				continue
+			}
+			if strings.HasPrefix(relPath, rootName+"/") {
+				relPath = strings.TrimPrefix(relPath, rootName+"/")
+			}
+		}
+		if relPath == "" || relPath == "." {
+			continue
+		}
+
+		destPath := filepath.Join(tempDir, filepath.FromSlash(relPath))
+		if err := os.MkdirAll(filepath.Dir(destPath), 0755); err != nil {
+			r.logger.Error("failed to create upload subdirectory", "path", filepath.Dir(destPath), "error", err)
+			continue
+		}
+
+		src, err := upload.header.Open()
+		if err != nil {
+			r.logger.Error("failed to open uploaded file", "name", upload.path, "error", err)
+			continue
+		}
+
+		dst, err := os.Create(destPath)
+		if err != nil {
+			src.Close()
+			r.logger.Error("failed to create destination file", "path", destPath, "error", err)
+			continue
+		}
+
+		_, copyErr := io.Copy(dst, src)
+		src.Close()
+		dst.Close()
+
+		if copyErr != nil {
+			r.logger.Error("failed to write uploaded file", "path", destPath, "error", copyErr)
+			continue
+		}
+
+		fileCount++
 	}
 
 	if fileCount == 0 {
@@ -481,20 +597,16 @@ func (r *Router) handleIngestFileUpload(w http.ResponseWriter, req *http.Request
 		return
 	}
 
+	ingestReq.Source = tempDir
+
+	// Create the detached context before returning: the request context is
+	// cancelled as soon as the handler returns.
+	ingestCtx := detachedIngestContext(req)
 	go func() {
 		defer os.RemoveAll(tempDir)
 
-		stream := &mockIngestStream{ctx: detachedIngestContext(req)}
-		err := r.IngestRepository(&pb.IngestRequest{
-			Source:        tempDir,
-			Ref:           ref,
-			SourceId:      sourceID,
-			IngestionType: pb.IngestionType_INGESTION_FILE,
-			FetchType:     pb.SourceType_SOURCE_TYPE_BLOB,
-			IngestionConfig: map[string]string{
-				"source_id": sourceID,
-			},
-		}, stream)
+		stream := &mockIngestStream{ctx: ingestCtx}
+		err := r.IngestRepository(ingestReq, stream)
 
 		if err != nil {
 			r.logger.Error("async file upload ingestion failed",
@@ -505,11 +617,89 @@ func (r *Router) handleIngestFileUpload(w http.ResponseWriter, req *http.Request
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
-		"success":    true,
-		"message":    fmt.Sprintf("Ingestion started with %d files", fileCount),
-		"status":     "in_progress",
-		"file_count": fileCount,
+		"success":      true,
+		"message":      fmt.Sprintf("Ingestion started with %d files", fileCount),
+		"status":       "in_progress",
+		"file_count":   fileCount,
+		"display_path": sourceID,
 	})
+}
+
+type uploadEntry struct {
+	path   string
+	header *multipart.FileHeader
+}
+
+// collectUploadEntries pairs uploaded files with their client-supplied relative
+// paths. Go's multipart.FileHeader.Filename is reduced to a base name, so the
+// optional repeated "paths" form field carries the directory structure for
+// folder uploads. Older clients that only send files keep the single-file
+// behaviour.
+func collectUploadEntries(req *http.Request) []uploadEntry {
+	if req.MultipartForm == nil {
+		return nil
+	}
+
+	if files := req.MultipartForm.File["files"]; len(files) > 0 {
+		paths := req.MultipartForm.Value["paths"]
+		entries := make([]uploadEntry, 0, len(files))
+		for i, header := range files {
+			relPath := header.Filename
+			if i < len(paths) && strings.TrimSpace(paths[i]) != "" {
+				relPath = paths[i]
+			}
+			entries = append(entries, uploadEntry{path: relPath, header: header})
+		}
+		return entries
+	}
+
+	// Backwards compatibility: accept arbitrary file field names.
+	var entries []uploadEntry
+	for _, headers := range req.MultipartForm.File {
+		for _, header := range headers {
+			entries = append(entries, uploadEntry{path: header.Filename, header: header})
+		}
+	}
+	return entries
+}
+
+// commonUploadRoot returns the single top-level directory shared by every
+// entry, or "" when the entries do not share one.
+func commonUploadRoot(entries []uploadEntry) string {
+	root := ""
+	for _, entry := range entries {
+		clean, ok := cleanUploadRelPath(entry.path)
+		if !ok {
+			continue
+		}
+		top := clean
+		if idx := strings.IndexByte(clean, '/'); idx >= 0 {
+			top = clean[:idx]
+		}
+		if root == "" {
+			root = top
+			continue
+		}
+		if root != top {
+			return ""
+		}
+	}
+	return root
+}
+
+// cleanUploadRelPath normalises a client-provided relative path and rejects
+// absolute paths and traversal outside the upload root.
+func cleanUploadRelPath(p string) (string, bool) {
+	p = strings.ReplaceAll(strings.TrimSpace(p), "\\", "/")
+	p = strings.TrimPrefix(p, "/")
+	if p == "" || strings.ContainsRune(p, 0) {
+		return "", false
+	}
+	p = path.Clean(p)
+	if p == "." || p == ".." || strings.HasPrefix(p, "../") || strings.HasPrefix(p, "/") {
+		return "", false
+	}
+	return p, true
 }
 
 // parseIngestionTypeString converts string to IngestionType enum
