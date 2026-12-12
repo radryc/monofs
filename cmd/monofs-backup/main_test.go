@@ -134,3 +134,30 @@ func TestBackupDrill(t *testing.T) {
 		t.Fatalf("drill file=%s err=%v", data, err)
 	}
 }
+
+func TestBackupVerifyChain(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(t.TempDir(), "manifests")
+	if err := os.MkdirAll(filepath.Join(dir, "guardian"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "guardian", "state.json"), []byte("state"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var log, errOut bytes.Buffer
+	for i := 0; i < 2; i++ {
+		if code := run([]string{
+			"worker", "--dir", dir, "--out", out, "--once", "--id-prefix", "n",
+			"--unit", "guardian-state=guardian",
+		}, &log, &errOut); code != 0 {
+			t.Fatalf("worker code=%d stderr=%s", code, errOut.String())
+		}
+	}
+	log.Reset()
+	if code := run([]string{"verify-chain", "--dir", out}, &log, &errOut); code != 0 {
+		t.Fatalf("verify-chain code=%d stderr=%s", code, errOut.String())
+	}
+	if !strings.Contains(log.String(), "verified chain of 2") {
+		t.Fatalf("out=%s", log.String())
+	}
+}

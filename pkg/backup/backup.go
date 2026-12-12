@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"time"
@@ -60,12 +61,14 @@ func (u UnitSnapshot) Validate() error {
 
 // Manifest is the backup manifest.
 type Manifest struct {
-	Version    int            `json:"version"`
-	ID         string         `json:"id"`
-	CreatedAt  time.Time      `json:"createdAt"`
-	Units      []UnitSnapshot `json:"units"`
-	Encryption Encryption     `json:"encryption"`
-	Retention  Retention      `json:"retention"`
+	Version      int            `json:"version"`
+	ID           string         `json:"id"`
+	CreatedAt    time.Time      `json:"createdAt"`
+	Units        []UnitSnapshot `json:"units"`
+	Encryption   Encryption     `json:"encryption"`
+	Retention    Retention      `json:"retention"`
+	PreviousID   string         `json:"previousId,omitempty"`
+	PreviousHash string         `json:"previousHash,omitempty"`
 }
 
 // Validate checks a manifest.
@@ -93,6 +96,25 @@ func (m *Manifest) Validate() error {
 		return fmt.Errorf("backup: manifest %q requires an encryption algorithm", m.ID)
 	}
 	return m.Retention.Validate()
+}
+
+// Hash returns the canonical SHA-256 of the manifest, used to chain backups.
+func (m Manifest) Hash() (string, error) {
+	canonical := struct {
+		Version      int
+		ID           string
+		CreatedAt    time.Time
+		Units        []UnitSnapshot
+		Encryption   Encryption
+		Retention    Retention
+		PreviousID   string
+		PreviousHash string
+	}{m.Version, m.ID, m.CreatedAt, m.Units, m.Encryption, m.Retention, m.PreviousID, m.PreviousHash}
+	data, err := json.Marshal(canonical)
+	if err != nil {
+		return "", err
+	}
+	return Checksum(data), nil
 }
 
 // Checksum returns the hex SHA-256 of data.
@@ -160,4 +182,27 @@ func Lookup(component string) (RTO, bool) {
 		}
 	}
 	return RTO{}, false
+}
+
+// VerifyChain checks that each manifest links to the previous one by id and
+// hash. Manifests must be ordered oldest to newest.
+func VerifyChain(manifests []Manifest) error {
+	var previous *Manifest
+	for i := range manifests {
+		current := manifests[i]
+		if previous != nil {
+			if current.PreviousID != previous.ID {
+				return fmt.Errorf("backup: manifest %s links to %q, want %q", current.ID, current.PreviousID, previous.ID)
+			}
+			hash, err := previous.Hash()
+			if err != nil {
+				return err
+			}
+			if current.PreviousHash != hash {
+				return fmt.Errorf("backup: manifest %s has a stale previous hash", current.ID)
+			}
+		}
+		previous = &current
+	}
+	return nil
 }

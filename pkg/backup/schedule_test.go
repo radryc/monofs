@@ -103,3 +103,37 @@ func TestFSReaderRejectsTraversal(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestSchedulerChain(t *testing.T) {
+	root := t.TempDir()
+	out := filepath.Join(t.TempDir(), "manifests")
+	seedUnit(t, root, "guardian/a.yaml", "alpha")
+	clock := time.Date(2026, 12, 12, 1, 0, 0, 0, time.UTC)
+	scheduler := &Scheduler{
+		Root: root, OutputDir: out, IDPrefix: "nightly",
+		Units:      []UnitSource{{Name: "guardian-state", Path: "guardian"}},
+		Encryption: Encryption{Algorithm: "age"},
+		Retention:  Retention{Daily: 7},
+		Now:        func() time.Time { return clock },
+	}
+	var manifests []Manifest
+	for i := 0; i < 3; i++ {
+		manifest, err := scheduler.RunOnce(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		manifests = append(manifests, manifest)
+		clock = clock.Add(time.Hour)
+	}
+	if manifests[1].PreviousID != manifests[0].ID || manifests[2].PreviousID != manifests[1].ID {
+		t.Fatalf("chain ids = %+v", manifests)
+	}
+	if err := VerifyChain(manifests); err != nil {
+		t.Fatalf("verify chain: %v", err)
+	}
+	tampered := append([]Manifest(nil), manifests...)
+	tampered[1].PreviousHash = "deadbeef"
+	if err := VerifyChain(tampered); err == nil {
+		t.Fatal("tampered chain should fail")
+	}
+}

@@ -41,6 +41,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return workerCommand(args[1:], stdout, stderr)
 	case "drill":
 		return drillCommand(args[1:], stdout, stderr)
+	case "verify-chain":
+		return verifyChainCommand(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		usage(stdout)
 		return 0
@@ -61,6 +63,7 @@ func usage(w io.Writer) {
   monofs-backup worker --dir DIR --out DIR [--unit name=path ...] [--interval 24h]
       [--keep 10] [--encryption age|kms] [--key-id ID] [--once]
   monofs-backup drill --manifest FILE --dir DIR [--secret KEY] [--out file]
+  monofs-backup verify-chain --dir MANIFEST_DIR
 `)
 }
 
@@ -232,6 +235,46 @@ func loadManifest(path string) (*backup.Manifest, error) {
 		return nil, err
 	}
 	return &manifest, nil
+}
+
+func verifyChainCommand(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("verify-chain", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	dir := flags.String("dir", "", "directory of manifest JSON files (required)")
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if *dir == "" {
+		fmt.Fprintln(stderr, "--dir is required")
+		return 2
+	}
+	entries, err := os.ReadDir(*dir)
+	if err != nil {
+		fmt.Fprintf(stderr, "read manifests: %v\n", err)
+		return 1
+	}
+	var names []string
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".json") {
+			names = append(names, entry.Name())
+		}
+	}
+	sort.Strings(names)
+	manifests := make([]backup.Manifest, 0, len(names))
+	for _, name := range names {
+		manifest, err := loadManifest(filepath.Join(*dir, name))
+		if err != nil {
+			fmt.Fprintf(stderr, "load %s: %v\n", name, err)
+			return 1
+		}
+		manifests = append(manifests, *manifest)
+	}
+	if err := backup.VerifyChain(manifests); err != nil {
+		fmt.Fprintf(stderr, "chain invalid: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "verified chain of %d manifests\n", len(manifests))
+	return 0
 }
 
 func drillCommand(args []string, stdout, stderr io.Writer) int {

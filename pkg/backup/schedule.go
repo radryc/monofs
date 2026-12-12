@@ -108,10 +108,18 @@ func (s *Scheduler) RunOnce(ctx context.Context) (Manifest, error) {
 	if prefix == "" {
 		prefix = "backup"
 	}
-	id := fmt.Sprintf("%s-%s", prefix, now.Format("20060102T150405Z"))
+	id := fmt.Sprintf("%s-%s", prefix, now.Format("20060102T150405.000000000Z"))
 	manifest, err := BuildManifest(s.Root, id, s.Units, s.Encryption, s.Retention, now)
 	if err != nil {
 		return Manifest{}, err
+	}
+	if previous, err := s.latest(); err == nil && previous != nil {
+		hash, err := previous.Hash()
+		if err != nil {
+			return Manifest{}, err
+		}
+		manifest.PreviousID = previous.ID
+		manifest.PreviousHash = hash
 	}
 	verify := s.Verify
 	if verify == nil {
@@ -148,6 +156,36 @@ func (s *Scheduler) write(manifest Manifest) error {
 		return fmt.Errorf("backup: write manifest: %w", err)
 	}
 	return nil
+}
+
+// latest loads the newest manifest in the output directory.
+func (s *Scheduler) latest() (*Manifest, error) {
+	entries, err := os.ReadDir(s.OutputDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var names []string
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".json") {
+			names = append(names, entry.Name())
+		}
+	}
+	if len(names) == 0 {
+		return nil, nil
+	}
+	sort.Strings(names)
+	data, err := os.ReadFile(filepath.Join(s.OutputDir, names[len(names)-1]))
+	if err != nil {
+		return nil, err
+	}
+	var manifest Manifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return nil, err
+	}
+	return &manifest, nil
 }
 
 // Prune removes the oldest manifests beyond Keep. It never removes the newest
