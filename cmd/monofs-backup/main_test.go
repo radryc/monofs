@@ -78,3 +78,32 @@ func TestBackupManifestRejectsEscape(t *testing.T) {
 		t.Fatal("path escape should fail")
 	}
 }
+
+func TestBackupWorkerOnce(t *testing.T) {
+	dir := t.TempDir()
+	outDir := filepath.Join(t.TempDir(), "manifests")
+	if err := os.MkdirAll(filepath.Join(dir, "guardian"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "guardian", "state.json"), []byte("state"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	code := run([]string{
+		"worker", "--dir", dir, "--out", outDir, "--once",
+		"--id-prefix", "nightly", "--unit", "guardian-state=guardian", "--keep", "2",
+	}, &out, &errOut)
+	if code != 0 {
+		t.Fatalf("worker code=%d stderr=%s", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "verified") {
+		t.Fatalf("worker out=%s", out.String())
+	}
+	entries, err := os.ReadDir(outDir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("entries=%v err=%v", entries, err)
+	}
+	if !strings.HasSuffix(entries[0].Name(), ".json") {
+		t.Fatalf("manifest name = %s", entries[0].Name())
+	}
+}

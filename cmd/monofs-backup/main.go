@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/radryc/monofs/pkg/backup"
@@ -35,6 +37,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return verifyCommand(args[1:], stdout, stderr)
 	case "restore-plan":
 		return restorePlanCommand(args[1:], stdout, stderr)
+	case "worker":
+		return workerCommand(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		usage(stdout)
 		return 0
@@ -52,6 +56,8 @@ func usage(w io.Writer) {
       [--encryption age|kms] [--daily 7] [--weekly 4] [--monthly 6] [--out file]
   monofs-backup verify --manifest FILE --dir DIR
   monofs-backup restore-plan --manifest FILE [--format json]
+  monofs-backup worker --dir DIR --out DIR [--unit name=path ...] [--interval 24h]
+      [--keep 10] [--encryption age|kms] [--key-id ID] [--once]
 `)
 }
 
@@ -104,7 +110,7 @@ func manifestCommand(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "invalid --unit %q (want name=path)\n", raw)
 			return 2
 		}
-		checksums, count, err := checksumTree(filepath.Join(*dir, filepath.FromSlash(rel)), filepath.ToSlash(rel))
+		checksums, count, err := backup.ChecksumTree(filepath.Join(*dir, filepath.FromSlash(rel)), filepath.ToSlash(rel))
 		if err != nil {
 			fmt.Fprintf(stderr, "unit %s: %v\n", name, err)
 			return 1
@@ -152,7 +158,7 @@ func verifyCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "load manifest: %v\n", err)
 		return 1
 	}
-	reader := &fsReader{root: *dir}
+	reader := backup.FSReader{Root: *dir}
 	if err := backup.VerifyManifest(context.Background(), *manifest, reader); err != nil {
 		fmt.Fprintf(stderr, "verify failed: %v\n", err)
 		return 1
@@ -210,32 +216,6 @@ func restorePlanCommand(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func checksumTree(root, logicalPrefix string) (map[string]string, int, error) {
-	checksums := map[string]string{}
-	count := 0
-	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		if info.IsDir() {
-			return nil
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		key := filepath.ToSlash(filepath.Join(logicalPrefix, rel))
-		checksums[key] = backup.Checksum(data)
-		count++
-		return nil
-	})
-	return checksums, count, err
-}
-
 func loadManifest(path string) (*backup.Manifest, error) {
 	data, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
@@ -251,14 +231,75 @@ func loadManifest(path string) (*backup.Manifest, error) {
 	return &manifest, nil
 }
 
-type fsReader struct{ root string }
-
-func (r *fsReader) ReadBlob(_ context.Context, path string) ([]byte, error) {
-	clean := filepath.Clean(filepath.FromSlash(path))
-	if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) || filepath.IsAbs(clean) {
-		return nil, fmt.Errorf("path %q escapes the backup root", path)
+func workerCommand(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("worker", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	dir := flags.String("dir", "", "backup root (required)")
+	out := flags.String("out", "", "manifest output directory (required)")
+	idPrefix := flags.String("id-prefix", "backup", "manifest id prefix")
+	encryption := flags.String("encryption", "age", "age|kms")
+	keyID := flags.String("key-id", "", "encryption key id")
+	daily := flags.Int("daily", 7, "daily retention")
+	weekly := flags.Int("weekly", 4, "weekly retention")
+	monthly := flags.Int("monthly", 6, "monthly retention")
+	interval := flags.Duration("interval", 24*time.Hour, "run interval")
+	keep := flags.Int("keep", 10, "manifests to keep (0 = keep all)")
+	once := flags.Bool("once", false, "run once and exit")
+	var units stringList
+	flags.Var(&units, "unit", "unit name=relative/path (repeatable)")
+	if err := flags.Parse(args); err != nil {
+		return 2
 	}
-	return os.ReadFile(filepath.Join(r.root, clean))
+	if *dir == "" || *out == "" || len(units) == 0 {
+		fmt.Fprintln(stderr, "--dir, --out, and at least one --unit are required")
+		return 2
+	}
+	sources := make([]backup.UnitSource, 0, len(units))
+	for _, raw := range units {
+		name, rel, ok := strings.Cut(raw, "=")
+		if !ok || strings.TrimSpace(name) == "" || strings.TrimSpace(rel) == "" {
+			fmt.Fprintf(stderr, "invalid --unit %q (want name=path)\n", raw)
+			return 2
+		}
+		sources = append(sources, backup.UnitSource{Name: strings.TrimSpace(name), Path: rel})
+	}
+	scheduler := &backup.Scheduler{
+		Root: *dir, OutputDir: *out, IDPrefix: *idPrefix,
+		Units:      sources,
+		Encryption: backup.Encryption{Algorithm: *encryption, KeyID: *keyID},
+		Retention:  backup.Retention{Daily: *daily, Weekly: *weekly, Monthly: *monthly},
+		Keep:       *keep,
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	runOnce := func() bool {
+		manifest, err := scheduler.RunOnce(ctx)
+		if err != nil {
+			fmt.Fprintf(stderr, "backup run failed: %v\n", err)
+			return false
+		}
+		fmt.Fprintf(stdout, "backup %s verified (%d units) -> %s\n", manifest.ID, len(manifest.Units), filepath.Join(*out, manifest.ID+".json"))
+		return true
+	}
+	ok := runOnce()
+	if *once {
+		if !ok {
+			return 1
+		}
+		return 0
+	}
+	ticker := time.NewTicker(*interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return 0
+		case <-ticker.C:
+			if !runOnce() {
+				ok = false
+			}
+		}
+	}
 }
 
 type stringList []string
