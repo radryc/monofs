@@ -107,3 +107,30 @@ func TestBackupWorkerOnce(t *testing.T) {
 		t.Fatalf("manifest name = %s", entries[0].Name())
 	}
 }
+
+func TestBackupDrill(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "guardian"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "guardian", "state.json"), []byte("state"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(dir, "manifest.json")
+	var out, errOut bytes.Buffer
+	if code := run([]string{"manifest", "--dir", dir, "--id", "bk", "--out", manifestPath, "--unit", "guardian-state=guardian"}, &out, &errOut); code != 0 {
+		t.Fatalf("manifest code=%d stderr=%s", code, errOut.String())
+	}
+	out.Reset()
+	drillPath := filepath.Join(dir, "drill.json")
+	if code := run([]string{"drill", "--manifest", manifestPath, "--dir", dir, "--secret", "s", "--out", drillPath}, &out, &errOut); code != 0 {
+		t.Fatalf("drill code=%d stderr=%s", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "passed=true") {
+		t.Fatalf("out=%s", out.String())
+	}
+	data, err := os.ReadFile(drillPath)
+	if err != nil || !strings.Contains(string(data), `"signature"`) {
+		t.Fatalf("drill file=%s err=%v", data, err)
+	}
+}

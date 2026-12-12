@@ -39,6 +39,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return restorePlanCommand(args[1:], stdout, stderr)
 	case "worker":
 		return workerCommand(args[1:], stdout, stderr)
+	case "drill":
+		return drillCommand(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		usage(stdout)
 		return 0
@@ -58,6 +60,7 @@ func usage(w io.Writer) {
   monofs-backup restore-plan --manifest FILE [--format json]
   monofs-backup worker --dir DIR --out DIR [--unit name=path ...] [--interval 24h]
       [--keep 10] [--encryption age|kms] [--key-id ID] [--once]
+  monofs-backup drill --manifest FILE --dir DIR [--secret KEY] [--out file]
 `)
 }
 
@@ -229,6 +232,55 @@ func loadManifest(path string) (*backup.Manifest, error) {
 		return nil, err
 	}
 	return &manifest, nil
+}
+
+func drillCommand(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("drill", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	manifestPath := flags.String("manifest", "", "manifest file (required)")
+	dir := flags.String("dir", "", "backup root (required)")
+	secret := flags.String("secret", "", "HMAC signing secret")
+	out := flags.String("out", "", "drill result JSON (default stdout)")
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if *manifestPath == "" || *dir == "" {
+		fmt.Fprintln(stderr, "--manifest and --dir are required")
+		return 2
+	}
+	manifest, err := loadManifest(*manifestPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "load manifest: %v\n", err)
+		return 1
+	}
+	result := backup.RunDrill(context.Background(), *manifest, backup.FSReader{Root: *dir}, time.Now().UTC())
+	if *secret != "" {
+		if err := result.Sign(*secret); err != nil {
+			fmt.Fprintf(stderr, "sign drill: %v\n", err)
+			return 1
+		}
+	}
+	data, err := json.MarshalIndent(result, "", "  ")
+	if err != nil {
+		fmt.Fprintf(stderr, "encode drill: %v\n", err)
+		return 1
+	}
+	data = append(data, '\n')
+	if *out != "" {
+		if err := os.WriteFile(*out, data, 0o600); err != nil {
+			fmt.Fprintf(stderr, "write drill: %v\n", err)
+			return 1
+		}
+	}
+	if *out == "" {
+		_, _ = stdout.Write(data)
+	} else {
+		fmt.Fprintf(stdout, "drill %s: passed=%v rto=%s -> %s\n", result.ManifestID, result.Passed, result.RTO.Round(time.Millisecond), *out)
+	}
+	if !result.Passed {
+		return 1
+	}
+	return 0
 }
 
 func workerCommand(args []string, stdout, stderr io.Writer) int {
