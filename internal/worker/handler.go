@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -171,18 +172,97 @@ func (h *BuilderHandler) builtinSupplyChainEvaluate(ctx context.Context, step St
 		Provenance: step.With["provenance"] == "true",
 		Secrets:    secrets,
 	}
-	decision := supplychain.Evaluate(policy, report, artifacts, time.Now().UTC())
+	now := time.Now().UTC()
+	decision := supplychain.Evaluate(policy, report, artifacts, now)
 	outputs := map[string]string{
 		"supplychain.result":  string(decision.Result),
 		"supplychain.blocked": strings.Join(decision.Blocked, ","),
 		"supplychain.reasons": strings.Join(decision.Reasons, "; "),
 		"supplychain.secrets": strconv.Itoa(secrets),
 	}
+
+	// Persist the durable attestation that Guardian CHECK reads. The pipeline
+	// supplies the image identity (tenant/repo/digest) and optionally a
+	// Guardian endpoint to POST it to.
+	digest := strings.TrimSpace(step.With["digest"])
+	if digest == "" && strings.TrimSpace(step.With["digestFile"]) != "" {
+		if digestPath, resolveErr := h.resolveWorkspacePath(step.With["digestFile"]); resolveErr == nil {
+			if raw, readErr := os.ReadFile(digestPath); readErr == nil {
+				digest = strings.TrimSpace(string(raw))
+			}
+		}
+	}
+	tenant := strings.TrimSpace(step.With["tenant"])
+	repo := strings.TrimSpace(step.With["repo"])
+	if tenant == "" {
+		tenant = "default"
+	}
+	if digest != "" && repo != "" {
+		att := supplychain.Attestation{
+			Version: 1, Tenant: tenant, Repo: repo, Digest: digest,
+			Scan: report, Decision: decision, CreatedAt: now,
+			Signature:  strings.TrimSpace(step.With["signatureIdentity"]),
+			Provenance: strings.TrimSpace(step.With["provenanceIdentity"]),
+		}
+		if artifacts.SBOM {
+			att.SBOM = &supplychain.SBOM{Digest: digest, Format: strings.TrimSpace(step.With["sbomFormat"])}
+			if att.SBOM.Format == "" {
+				att.SBOM.Format = "spdx-json"
+			}
+		}
+		attData, attErr := json.MarshalIndent(att, "", "  ")
+		if attErr == nil {
+			attPath := strings.TrimSpace(step.With["attestation"])
+			if attPath == "" {
+				attPath = ".supplychain/attestation.json"
+			}
+			if full, resolveErr := h.resolveWorkspacePath(attPath); resolveErr == nil {
+				if mkErr := os.MkdirAll(filepath.Dir(full), 0o755); mkErr == nil {
+					if writeErr := os.WriteFile(full, attData, 0o644); writeErr == nil {
+						outputs["supplychain.attestation"] = attPath
+						fmt.Fprintf(logWriter, "::notice::supply-chain attestation written to %s\n", attPath)
+					} else {
+						fmt.Fprintf(logWriter, "::warning::supply-chain attestation write failed: %v\n", writeErr)
+					}
+				}
+			}
+		}
+		if post := strings.TrimSpace(step.With["post"]); post != "" {
+			if err := postSupplyChainAttestation(ctx, post, attData); err != nil {
+				return 1, outputs, fmt.Errorf("post supply-chain attestation: %w", err)
+			}
+			fmt.Fprintf(logWriter, "::notice::supply-chain attestation posted to %s\n", post)
+		}
+	} else {
+		fmt.Fprintf(logWriter, "::warning::supply-chain attestation skipped: set with.tenant, with.repo, and with.digest\n")
+	}
+
 	fmt.Fprintf(logWriter, "::notice::supply-chain decision: %s\n", decision.Result)
 	if decision.BlockedPublish() {
 		return 1, outputs, fmt.Errorf("supply-chain policy blocked publish: %s", strings.Join(decision.Reasons, "; "))
 	}
 	return 0, outputs, nil
+}
+
+func postSupplyChainAttestation(ctx context.Context, endpoint string, data []byte) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if token := strings.TrimSpace(os.Getenv("GUARDIAN_SUPPLYCHAIN_TOKEN")); token != "" {
+		req.Header.Set("X-Guardian-Internal-Token", token)
+	}
+	client := &http.Client{Timeout: 15 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("status %d", resp.StatusCode)
+	}
+	return nil
 }
 
 func (h *BuilderHandler) resolveWorkspacePath(raw string) (string, error) {

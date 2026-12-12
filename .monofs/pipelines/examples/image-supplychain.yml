@@ -1,0 +1,69 @@
+name: image-supplychain
+on:
+  push:
+    branches: [main]
+jobs:
+  supplychain:
+    runs-on: docker
+    timeout-minutes: 30
+    steps:
+      - name: build, push, and resolve digest
+        run: |
+          set -euo pipefail
+          mkdir -p .supplychain
+          VERSION_TAG=$(git rev-parse --short HEAD)
+          IMAGE=registry.strata.local:5000/monofs-server:$VERSION_TAG
+          docker build -t "$IMAGE" --target server -f Dockerfile .
+          docker push "$IMAGE"
+          DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE" | cut -d@ -f2)
+          printf '%s\n' "$DIGEST" > .supplychain/digest.txt
+          printf '%s\n' "$IMAGE" > .supplychain/image.txt
+
+      - name: write policy
+        run: |
+          cat > .supplychain/policy.yaml <<'POL'
+          version: 1
+          mode: enforce
+          require:
+            sbom: true
+            signature: true
+          vulnerabilities:
+            maxSeverity: high
+          secrets:
+            blockOnFind: true
+          POL
+
+      - name: source secret scan
+        run: |
+          gitleaks detect --no-git --source . \
+            --report-format json --report-path .supplychain/secrets.json || true
+
+      - name: image SBOM
+        run: |
+          syft "$(cat .supplychain/image.txt)@$(cat .supplychain/digest.txt)" \
+            -o spdx-json=.supplychain/sbom.json
+
+      - name: image vulnerability scan
+        run: |
+          trivy image --format json --output .supplychain/scan.json --exit-code 0 \
+            "$(cat .supplychain/image.txt)@$(cat .supplychain/digest.txt)"
+
+      - name: keyless sign
+        run: |
+          cosign sign --yes \
+            "$(cat .supplychain/image.txt)@$(cat .supplychain/digest.txt)"
+
+      - name: evaluate and attest
+        uses: monofs/supplychain-evaluate@v1
+        with:
+          policy: .supplychain/policy.yaml
+          scan: .supplychain/scan.json
+          sbom: .supplychain/sbom.json
+          secrets: .supplychain/secrets.json
+          signature: "true"
+          signatureIdentity: keyless
+          tenant: default
+          repo: monofs-server
+          digestFile: .supplychain/digest.txt
+          attestation: .supplychain/attestation.json
+          post: http://guardian-ui.guardian.svc.cluster.local:8090/api/supplychain/attestations

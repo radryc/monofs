@@ -4,8 +4,11 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -118,5 +121,70 @@ func TestSupplyChainEvaluateRejectsBadSecretsReport(t *testing.T) {
 	code, _, err := testWorker(t, dir).Execute(context.Background(), task, io.Discard)
 	if code == 0 || err == nil {
 		t.Fatalf("expected a decode error, code=%d err=%v", code, err)
+	}
+}
+
+func TestSupplyChainEvaluateWritesAttestation(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "policy.yaml"), []byte("version: 1\nmode: report\nrequire:\n  sbom: true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "scan.json"), []byte(`{"vulnerabilities":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sbom.json"), []byte(`{"spdxVersion":"SPDX-2.3"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "digest.txt"), []byte("sha256:abc\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	task := &TaskData{Steps: []StepData{{
+		Uses: "monofs/supplychain-evaluate@v1",
+		With: map[string]string{
+			"policy": "policy.yaml", "scan": "scan.json", "sbom": "sbom.json",
+			"digestFile": "digest.txt", "tenant": "default", "repo": "acme/app",
+			"attestation": ".supplychain/attestation.json",
+		},
+	}}}
+	code, outputs, err := testWorker(t, dir).Execute(context.Background(), task, io.Discard)
+	if code != 0 || err != nil {
+		t.Fatalf("code=%d err=%v outputs=%v", code, err, outputs)
+	}
+	if outputs["supplychain.attestation"] != ".supplychain/attestation.json" {
+		t.Fatalf("outputs = %v", outputs)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ".supplychain", "attestation.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	if !strings.Contains(text, `"digest": "sha256:abc"`) || !strings.Contains(text, `"repo": "acme/app"`) {
+		t.Fatalf("attestation = %s", text)
+	}
+}
+
+func TestSupplyChainEvaluatePostsAttestation(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "digest.txt"), []byte("sha256:abc"), 0o644)
+	var gotToken string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotToken = r.Header.Get("X-Guardian-Internal-Token")
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer server.Close()
+	t.Setenv("GUARDIAN_SUPPLYCHAIN_TOKEN", "internal")
+	task := &TaskData{Steps: []StepData{{
+		Uses: "monofs/supplychain-evaluate@v1",
+		With: map[string]string{
+			"digestFile": "digest.txt", "tenant": "default", "repo": "acme/app",
+			"post": server.URL,
+		},
+	}}}
+	code, _, err := testWorker(t, dir).Execute(context.Background(), task, io.Discard)
+	if code != 0 || err != nil {
+		t.Fatalf("code=%d err=%v", code, err)
+	}
+	if gotToken != "internal" {
+		t.Fatalf("token = %q", gotToken)
 	}
 }
