@@ -52,6 +52,24 @@ func TestGuardianPathMappingRoundTrip(t *testing.T) {
 			relative:    ".access/envs/dev.yaml",
 		},
 		{
+			name:        "runbook definition file",
+			logicalPath: "/.runbooks/demo-smoke.yaml",
+			displayPath: "guardian-system",
+			relative:    ".runbooks/demo-smoke.yaml",
+		},
+		{
+			name:        "runbook run state file",
+			logicalPath: "/.runs/runbook/run-1.json",
+			displayPath: "guardian-system",
+			relative:    ".runs/runbook/run-1.json",
+		},
+		{
+			name:        "supply-chain attestation file",
+			logicalPath: "/.supplychain/demo/acme/app/sha256:abc/attestation.json",
+			displayPath: "guardian-system",
+			relative:    ".supplychain/demo/acme/app/sha256:abc/attestation.json",
+		},
+		{
 			name:        "display profile file",
 			logicalPath: "/.display/profiles/engineering.json",
 			displayPath: "guardian-system",

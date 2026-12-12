@@ -43,6 +43,7 @@ type Subject struct {
 	Partitions []string
 	Logs       []string
 	Traces     []string
+	Metrics    []string
 	SQL        []string
 	MonoFS     []string
 	Audit      []string
@@ -81,6 +82,7 @@ type rawSubject struct {
 	Partitions []string          `yaml:"partitions"`
 	Logs       []string          `yaml:"logs"`
 	Traces     []string          `yaml:"traces"`
+	Metrics    []string          `yaml:"metrics"`
 	SQL        []string          `yaml:"sql"`
 	MonoFS     []string          `yaml:"monofs"`
 	Audit      []string          `yaml:"audit"`
@@ -175,6 +177,7 @@ func convertSubjects(in map[string]rawSubject) map[string]Subject {
 			Partitions: sub.Partitions,
 			Logs:       sub.Logs,
 			Traces:     sub.Traces,
+			Metrics:    sub.Metrics,
 			SQL:        sub.SQL,
 			MonoFS:     sub.MonoFS,
 			Audit:      sub.Audit,
@@ -342,9 +345,6 @@ func mergeFiles(base, child *File) *File {
 
 // validateScopes returns an error for unknown or forbidden scope names.
 func validateScope(scope string) error {
-	if scope == string(SignalMetrics) {
-		return fmt.Errorf("policy: scope %q is always visible and cannot be configured", scope)
-	}
 	for _, s := range AllScopes {
 		if scope == s {
 			return nil

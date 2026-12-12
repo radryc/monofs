@@ -269,7 +269,7 @@ It is simultaneously break-glass admin, Guardian control-plane seed, internal no
 
 #### H9. Ingestion whitelist is spoofable and disabled by default
 
-The whitelist trusts `x-client-id`/`client_id`/`X-Client-ID`, all caller-controlled. It is in-memory, resets on restart, and the file-upload endpoint skips it. Local filesystem ingestion is enabled by default, so a remote caller can ask the router to ingest router-local paths and expose them.
+The whitelist trusts `x-client-id`/`client_id`/`X-Client-ID`, all caller-controlled. It is in-memory and resets on restart. Local filesystem ingestion is enabled by default, so a remote caller can ask the router to ingest router-local paths and expose them; the file-upload endpoint now applies the whitelist and the same ingest authorization policy as `/api/ingest`.
 
 #### H10. Git credentials are not bound to hosts, and SSRF is unrestricted
 

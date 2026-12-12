@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -83,6 +84,27 @@ func normalizeRepoID(repoURL string) string {
 	// No scheme - likely a Go module path like "github.com/owner/repo"
 	// Return as-is, removing only .git suffix if present
 	return strings.TrimSuffix(repoURL, ".git")
+}
+
+// normalizeLocalSource strips the file:// scheme from a local source so both
+// "/srv/repo" and "file:///srv/repo" work for file ingestion.
+func normalizeLocalSource(source string) string {
+	source = strings.TrimSpace(source)
+	if strings.HasPrefix(source, "file://") {
+		return strings.TrimPrefix(source, "file://")
+	}
+	return source
+}
+
+// localSourceDisplayPath derives a readable display path for a local source
+// that did not supply one explicitly.
+func localSourceDisplayPath(source string) string {
+	base := filepath.Base(filepath.Clean(normalizeLocalSource(source)))
+	switch base {
+	case "", ".", string(filepath.Separator):
+		return "local-source"
+	}
+	return base
 }
 
 // goModuleVersion splits "module@version" into its module path and version
@@ -188,12 +210,28 @@ func (r *Router) IngestRepository(req *pb.IngestRequest, stream pb.MonoFSRouter_
 		}
 	}
 
+	// Determine the backend type first: file/guardian sources need different
+	// display-path and source normalisation below. Keep the protobuf enum
+	// translation in one place: enum.String() is "INGESTION_FILE", not "file",
+	// so deriving the storage type from the string silently breaks file
+	// ingestion.
+	ingestionType := normalizeIngestionType(req.GetIngestionType())
+	if ingestionType == storage.IngestionTypeFile && !r.config.AllowLocalIngest {
+		return fmt.Errorf("local filesystem ingestion is disabled on this router (--local-ingest=false)")
+	}
+
 	// Step 1: Determine display path (what users see in filesystem)
 	// If req.SourceId is set: use custom path (e.g., "my/custom/path" or "myrepo")
-	// If req.SourceId is empty: auto-generate from source (e.g., "github_com/owner/repo")
+	// If req.SourceId is empty: auto-generate from source (e.g., "github_com/owner/repo").
+	// Local paths are reduced to their base directory so a router-local path
+	// such as /srv/repos/myrepo becomes the cleaner display path "myrepo".
 	displayPath := req.SourceId
 	if displayPath == "" {
-		displayPath = normalizeRepoID(req.Source)
+		if ingestionType == storage.IngestionTypeFile {
+			displayPath = localSourceDisplayPath(req.Source)
+		} else {
+			displayPath = normalizeRepoID(req.Source)
+		}
 	}
 	// Guardian partitions always live under guardian/ prefix
 	if req.IngestionType == pb.IngestionType_INGESTION_GUARDIAN {
@@ -210,20 +248,15 @@ func (r *Router) IngestRepository(req *pb.IngestRequest, stream pb.MonoFSRouter_
 	// Step 2: Generate internal storage ID (SHA-256 hash)
 	storageID := sharding.GenerateStorageID(displayPath)
 
-	// Determine backend types. Keep the protobuf enum translation in one
-	// place: enum.String() is "INGESTION_FILE", not "file", so deriving the
-	// storage type from the string silently breaks file ingestion.
-	ingestionType := normalizeIngestionType(req.GetIngestionType())
-	if ingestionType == storage.IngestionTypeFile && !r.config.AllowLocalIngest {
-		return fmt.Errorf("local filesystem ingestion is disabled on this router (--local-ingest=false)")
-	}
-
 	// All ingestion now produces blob archives by default
 	fetchType := storage.FetchTypeBlob
 
 	// Handle ref with type-specific defaults and validation
 	ref := req.Ref
 	sourceURL := req.Source
+	if ingestionType == storage.IngestionTypeFile {
+		sourceURL = normalizeLocalSource(sourceURL)
+	}
 
 	switch req.IngestionType {
 	case pb.IngestionType_INGESTION_GIT:

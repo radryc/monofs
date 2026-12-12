@@ -267,7 +267,7 @@ func TestParseErrors(t *testing.T) {
 	}{
 		{"version", "version: 2\n", "unsupported version"},
 		{"unknown field", "version: 1\nfoo: bar\n", "field foo not found"},
-		{"metrics scope", "version: 1\ndefaults: { metrics: allow }\n", "always visible"},
+		{"unknown scope", "version: 1\ndefaults: { bogus: allow }\n", "unknown scope"},
 		{"selector labels", "version: 1\nselectors: { empty: { labels: {} } }\n", "no labels"},
 	}
 	for _, tc := range cases {

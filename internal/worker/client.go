@@ -83,6 +83,49 @@ func (c *Client) WorkerID() string {
 	return c.workerID
 }
 
+// WorkerHeartbeat is the record the router lists for /api/pipelines/workers.
+type WorkerHeartbeat struct {
+	ID        string `json:"id"`
+	Type      string `json:"type"`
+	StartedAt string `json:"started_at"`
+	LastSeen  string `json:"last_seen"`
+}
+
+// StartHeartbeat advertises this worker under /.workers/<id>.json. The path is
+// replicated through the shared KVS so every router can list the same workers
+// regardless of which one the worker is connected to.
+func (c *Client) StartHeartbeat(ctx context.Context, workerType string) {
+	startedAt := time.Now().UTC()
+	write := func() { c.writeHeartbeat(ctx, workerType, startedAt) }
+	write()
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			write()
+		}
+	}
+}
+
+func (c *Client) writeHeartbeat(ctx context.Context, workerType string, startedAt time.Time) {
+	path := "/.workers/" + c.workerID + ".json"
+	data, err := json.Marshal(WorkerHeartbeat{
+		ID:        c.workerID,
+		Type:      workerType,
+		StartedAt: startedAt.UTC().Format(time.RFC3339),
+		LastSeen:  time.Now().UTC().Format(time.RFC3339),
+	})
+	if err != nil {
+		return
+	}
+	if err := c.WritePath(ctx, path, data, ""); err != nil {
+		c.logger.Warn("worker heartbeat failed", "error", err)
+	}
+}
+
 type TaskData struct {
 	TaskID       string     `json:"task_id"`
 	RunID        string     `json:"run_id"`

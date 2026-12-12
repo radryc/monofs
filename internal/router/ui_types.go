@@ -104,6 +104,20 @@ type PipelineListData struct {
 	Pipelines []PipelineSummary `json:"pipelines"`
 }
 
+// WorkerSummary is one connected pipeline worker.
+type WorkerSummary struct {
+	ID        string `json:"id"`
+	Type      string `json:"type"`
+	Status    string `json:"status"`
+	StartedAt string `json:"started_at,omitempty"`
+	LastSeen  string `json:"last_seen"`
+}
+
+// WorkerListData wraps the connected worker list for JSON serialization.
+type WorkerListData struct {
+	Workers []WorkerSummary `json:"workers"`
+}
+
 // PipelineRunData serializes a pipeline run for the UI.
 type PipelineRunData struct {
 	RunID        string          `json:"run_id"`

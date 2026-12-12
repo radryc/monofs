@@ -59,7 +59,11 @@ func (r *Router) readPipelinePath(logicalPath string) ([]byte, string, error) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	content, err := readGuardianFileContent(ctx, nodeClient, mapped.RelativePath)
+	content, err := readGuardianFileContent(ctx, nodeClient, guardianDisplayPathJoin(mapped.DisplayPath, mapped.RelativePath))
+	if err != nil {
+		// Older nodes resolve reads relative to the last registered repo.
+		content, err = readGuardianFileContent(ctx, nodeClient, mapped.RelativePath)
+	}
 	if err != nil {
 		return nil, "", fmt.Errorf("read file: %w", err)
 	}

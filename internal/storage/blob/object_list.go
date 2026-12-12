@@ -52,59 +52,49 @@ func (bb *BlobBackend) listS3Objects(ctx context.Context) ([]storage.StorageObje
 	}
 
 	prefix := strings.TrimRight(bb.config.Cloud.S3Prefix, "/")
+	if bb.layoutMode == "v2" && prefix == "" {
+		// The active object layout is sharded under packs/v2. Listing the
+		// whole bucket also walks the legacy _batch/_loose prefixes, which can
+		// contain hundreds of thousands of tiny packs.
+		prefix = "packs/v2"
+	}
 	if prefix != "" {
 		prefix = prefix + "/"
 	}
 
-	var objects []storage.StorageObject
-	var continuationToken *string
-	const maxPerPage = 1000
-	const maxTotal = 10000
-
-	for {
-		if len(objects) >= maxTotal {
-			break
-		}
-		out, err := bb.s3Client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
-			Bucket:            aws.String(bb.config.Cloud.S3Bucket),
-			Prefix:            aws.String(prefix),
-			ContinuationToken: continuationToken,
-			MaxKeys:           aws.Int32(maxPerPage),
-		})
-		if err != nil {
-			return objects, fmt.Errorf("list s3 objects: %w", err)
-		}
-		for _, obj := range out.Contents {
-			key := aws.ToString(obj.Key)
-			if key == "" {
-				continue
-			}
-			var mtime int64
-			if obj.LastModified != nil {
-				mtime = obj.LastModified.Unix()
-			}
-			objects = append(objects, storage.StorageObject{
-				Key:          key,
-				Size:         aws.ToInt64(obj.Size),
-				LastModified: mtime,
-				StorageType:  string(storage.StorageTypeS3),
-				Bucket:       bb.config.Cloud.S3Bucket,
-			})
-			if len(objects) >= maxTotal {
-				break
-			}
-		}
-		if !aws.ToBool(out.IsTruncated) {
-			break
-		}
-		continuationToken = out.NextContinuationToken
+	// This backs a diagnostic UI, not a data path. A single bounded page keeps
+	// the endpoint responsive on buckets with hundreds of thousands of packs;
+	// callers that need a full inventory can use the storage counters.
+	const maxPerPage = 500
+	out, err := bb.s3Client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
+		Bucket:  aws.String(bb.config.Cloud.S3Bucket),
+		Prefix:  aws.String(prefix),
+		MaxKeys: aws.Int32(maxPerPage),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list s3 objects: %w", err)
 	}
-
+	objects := make([]storage.StorageObject, 0, len(out.Contents))
+	for _, obj := range out.Contents {
+		key := aws.ToString(obj.Key)
+		if key == "" {
+			continue
+		}
+		var mtime int64
+		if obj.LastModified != nil {
+			mtime = obj.LastModified.Unix()
+		}
+		objects = append(objects, storage.StorageObject{
+			Key:          key,
+			Size:         aws.ToInt64(obj.Size),
+			LastModified: mtime,
+			StorageType:  string(storage.StorageTypeS3),
+			Bucket:       bb.config.Cloud.S3Bucket,
+		})
+	}
 	return objects, nil
 }
 
-// listS3ObjectsPrefix lists a bounded set of objects under one prefix. The
-// configured S3Prefix is prepended, matching cloudKey().
 func (bb *BlobBackend) listS3ObjectsPrefix(ctx context.Context, prefix string, maxTotal int) ([]storage.StorageObject, error) {
 	if bb.s3Client == nil {
 		return nil, fmt.Errorf("s3 client not initialized")

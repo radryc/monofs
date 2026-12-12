@@ -486,18 +486,22 @@ func main() {
 	})
 
 	// Expose objects stored in the configured backend (S3/GCS/local archives).
+	// The listing is a diagnostic and can be slow on large buckets. Keep it
+	// bounded and distinguish "fetcher reachable, listing unavailable" from
+	// "storage backend unreachable": the router badges the whole backend as
+	// unreachable when this handler times out.
 	diagMux.HandleFunc("/storage-objects", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 
 		objects, err := blobBackend.ListStorageObjects(ctx)
 		w.Header().Set("Content-Type", "application/json")
 		if err != nil {
-			w.WriteHeader(http.StatusServiceUnavailable)
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"objects": objects,
-				"error":   err.Error(),
-				"healthy": false,
+				"objects":       objects,
+				"error":         err.Error(),
+				"healthy":       true,
+				"listing_error": true,
 			})
 			return
 		}

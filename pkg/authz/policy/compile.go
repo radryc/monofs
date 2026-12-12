@@ -344,6 +344,8 @@ func build(file *File, catalog *Catalog, partitions []PartitionPolicy, now time.
 			defaults.Logs = allow
 		case ScopeTraces:
 			defaults.Traces = allow
+		case ScopeMetrics:
+			defaults.Metrics = allow
 		case ScopeSQL:
 			defaults.SQL = allow
 		case ScopeMonoFS:
@@ -359,10 +361,11 @@ func build(file *File, catalog *Catalog, partitions []PartitionPolicy, now time.
 		Defaults:      defaults,
 	}
 
-	resolve := func(sub Subject) (partitions, logs, traces, sql, monoFS, audit []string) {
+	resolve := func(sub Subject) (partitions, logs, traces, metrics, sql, monoFS, audit []string) {
 		partitions = resolveScope(file, catalog, sub.Partitions)
 		logs = resolveScope(file, catalog, sub.Logs)
 		traces = resolveScope(file, catalog, sub.Traces)
+		metrics = resolveScope(file, catalog, sub.Metrics)
 		sql = resolveScope(file, catalog, sub.SQL)
 		monoFS = dedupeSorted(sub.MonoFS)
 		audit = dedupeSorted(sub.Audit)
@@ -372,9 +375,9 @@ func build(file *File, catalog *Catalog, partitions []PartitionPolicy, now time.
 	groupNames := sortedKeys(file.Groups)
 	for _, name := range groupNames {
 		sub := file.Groups[name]
-		p, l, t, s, m, a := resolve(sub)
+		p, l, t, me, s, m, a := resolve(sub)
 		bundle.Grants = append(bundle.Grants, Grant{
-			Group: name, Partitions: p, Logs: l, Traces: t, SQL: s, MonoFS: m, Audit: a,
+			Group: name, Partitions: p, Logs: l, Traces: t, Metrics: me, SQL: s, MonoFS: m, Audit: a,
 			Backends: dedupeSorted(sub.Backends), Shards: sub.Shards,
 			Role: sub.Role, Deny: dedupeSorted(sub.Deny),
 		})
@@ -382,9 +385,9 @@ func build(file *File, catalog *Catalog, partitions []PartitionPolicy, now time.
 	userNames := sortedKeys(file.Users)
 	for _, name := range userNames {
 		sub := file.Users[name]
-		p, l, t, s, m, a := resolve(sub)
+		p, l, t, me, s, m, a := resolve(sub)
 		bundle.Grants = append(bundle.Grants, Grant{
-			User: name, Partitions: p, Logs: l, Traces: t, SQL: s, MonoFS: m, Audit: a,
+			User: name, Partitions: p, Logs: l, Traces: t, Metrics: me, SQL: s, MonoFS: m, Audit: a,
 			Backends: dedupeSorted(sub.Backends), Shards: sub.Shards,
 			Role: sub.Role, Deny: dedupeSorted(sub.Deny),
 		})
@@ -392,9 +395,9 @@ func build(file *File, catalog *Catalog, partitions []PartitionPolicy, now time.
 	clientNames := sortedKeys(file.Clients)
 	for _, name := range clientNames {
 		sub := file.Clients[name]
-		p, l, t, s, m, a := resolve(sub)
+		p, l, t, me, s, m, a := resolve(sub)
 		bundle.Grants = append(bundle.Grants, Grant{
-			Client: name, Partitions: p, Logs: l, Traces: t, SQL: s, MonoFS: m, Audit: a,
+			Client: name, Partitions: p, Logs: l, Traces: t, Metrics: me, SQL: s, MonoFS: m, Audit: a,
 			Backends: dedupeSorted(sub.Backends), Shards: sub.Shards,
 			Role: sub.Role, Deny: dedupeSorted(sub.Deny),
 		})

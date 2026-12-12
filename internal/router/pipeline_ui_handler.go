@@ -3,7 +3,9 @@ package router
 import (
 	"encoding/json"
 	"net/http"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/radryc/monofs/internal/router/pipeline"
 )
@@ -11,16 +13,23 @@ import (
 func (r *Router) handlePipelinesAPI(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
+	path := strings.TrimPrefix(req.URL.Path, "/api/pipelines")
+	path = strings.TrimPrefix(path, "/")
+	parts := strings.Split(path, "/")
+
+	// Workers are served from the Guardian store, not the in-memory
+	// orchestrator, so this route must work even when pipelines are disabled.
+	if path == "workers" {
+		r.handlePipelineWorkers(w, req)
+		return
+	}
+
 	if r.pipelineOrchestrator == nil {
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"pipelines": []interface{}{},
 		})
 		return
 	}
-
-	path := strings.TrimPrefix(req.URL.Path, "/api/pipelines")
-	path = strings.TrimPrefix(path, "/")
-	parts := strings.Split(path, "/")
 
 	switch {
 	case path == "" || (len(parts) == 1 && parts[0] == ""):
@@ -46,7 +55,7 @@ func (r *Router) handlePipelinesAPI(w http.ResponseWriter, req *http.Request) {
 		}
 		r.handlePipelineRunDetail(w, req, runID)
 
-	case len(parts) == 1 && parts[0] != "" && parts[0] != "stats" && parts[0] != "register":
+	case len(parts) == 1 && parts[0] != "" && parts[0] != "stats" && parts[0] != "register" && parts[0] != "workers":
 		if req.Method == http.MethodDelete {
 			r.handlePipelineUnregister(w, req, parts[0])
 			return
@@ -65,6 +74,59 @@ func (r *Router) handlePipelinesAPI(w http.ResponseWriter, req *http.Request) {
 	default:
 		http.NotFound(w, req)
 	}
+}
+
+// handlePipelineWorkers lists workers that have written a heartbeat under the
+// replicated /.workers/ prefix. Stale heartbeats (older than 90s) are omitted
+// so a crashed worker disappears without an explicit delete.
+func (r *Router) handlePipelineWorkers(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if r.guardianVersions == nil {
+		json.NewEncoder(w).Encode(WorkerListData{Workers: []WorkerSummary{}})
+		return
+	}
+	versions := r.guardianVersions.ListCurrentUnderPrefix("/.workers", 1000)
+	now := time.Now().UTC()
+	workers := make([]WorkerSummary, 0, len(versions))
+	for _, version := range versions {
+		if version == nil || version.GetTombstone() {
+			continue
+		}
+		content, _, err := r.readPipelinePath(version.GetLogicalPath())
+		if err != nil {
+			continue
+		}
+		var heartbeat struct {
+			ID        string `json:"id"`
+			Type      string `json:"type"`
+			StartedAt string `json:"started_at"`
+			LastSeen  string `json:"last_seen"`
+		}
+		if json.Unmarshal(content, &heartbeat) != nil || heartbeat.ID == "" {
+			continue
+		}
+		lastSeen, err := time.Parse(time.RFC3339, heartbeat.LastSeen)
+		if err != nil || now.Sub(lastSeen) > 90*time.Second {
+			continue
+		}
+		workers = append(workers, WorkerSummary{
+			ID:        heartbeat.ID,
+			Type:      heartbeat.Type,
+			Status:    "active",
+			StartedAt: heartbeat.StartedAt,
+			LastSeen:  heartbeat.LastSeen,
+		})
+	}
+	sort.Slice(workers, func(i, j int) bool {
+		if workers[i].Type != workers[j].Type {
+			return workers[i].Type < workers[j].Type
+		}
+		return workers[i].ID < workers[j].ID
+	})
+	json.NewEncoder(w).Encode(WorkerListData{Workers: workers})
 }
 
 func (r *Router) handlePipelineList(w http.ResponseWriter, req *http.Request) {

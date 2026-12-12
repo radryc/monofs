@@ -382,6 +382,11 @@ func TestIsAssetPathExtended(t *testing.T) {
 		{"/.access/envs/dev.yaml", true},
 		{"/.queues", false},
 		{"/.archive/x", false},
+		// Replicated control-plane prefixes.
+		{"/.pipelines", true},
+		{"/.pipelines/demo.yml", true},
+		{"/.queues/pipeline/run-1/tasks/task-1.json", true},
+		{"/.workers/worker-1.json", true},
 	}
 	for _, tc := range cases {
 		if got := IsAssetPath(tc.path); got != tc.want {

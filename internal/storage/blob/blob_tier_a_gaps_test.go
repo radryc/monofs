@@ -720,6 +720,7 @@ func TestTierA_FetchBlobKeyGuard(t *testing.T) {
 
 func TestTierA_S3EmptyKeySkipped(t *testing.T) {
 	backend, fake := newFakeS3Backend(t)
+	backend.layoutMode = "legacy"
 	fake.mu.Lock()
 	fake.objects[""] = fakeS3Object{data: []byte("x"), modified: time.Now()}
 	fake.objects["a.pack"] = fakeS3Object{data: []byte("x"), modified: time.Now()}

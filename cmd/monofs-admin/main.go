@@ -44,10 +44,12 @@ func main() {
 
 	// Ingest flags
 	routerAddr := ingestCmd.String("router", "localhost:9090", "MonoFS router address")
-	source := ingestCmd.String("source", "", "Source: Git URL, S3 bucket (required)")
+	source := ingestCmd.String("source", "", "Source: Git URL, local directory path, or S3 bucket (required)")
+	sourceAlias := ingestCmd.String("url", "", "Alias for --source (deprecated)")
 	ref := ingestCmd.String("ref", "", "Ref: branch name, tag name, or commit SHA for Git; prefix for S3 (optional)")
 	sourceID := ingestCmd.String("source-id", "", "Custom source ID (optional, auto-generated if empty)")
-	ingestionType := ingestCmd.String("ingestion-type", "git", "Ingestion backend type (git, s3, file)")
+	sourceIDAlias := ingestCmd.String("repo-id", "", "Alias for --source-id (deprecated)")
+	ingestionType := ingestCmd.String("ingestion-type", "", "Ingestion backend type: git, s3, file (auto-detected for local directories)")
 	fetchType := ingestCmd.String("fetch-type", "blob", "Fetch backend type (blob, git, s3, local)")
 	replicateData := ingestCmd.Bool("replicate-data", false, "Replicate blob data to fetch backend during ingestion")
 	ingestClientID := ingestCmd.String("client-id", "", "Client ID for whitelist authentication (optional)")
@@ -136,13 +138,21 @@ func main() {
 	switch os.Args[1] {
 	case "ingest":
 		ingestCmd.Parse(os.Args[2:])
-		if *source == "" {
+		ingestSource := *source
+		if ingestSource == "" {
+			ingestSource = *sourceAlias
+		}
+		if ingestSource == "" {
 			fmt.Fprintln(os.Stderr, "Error: --source is required")
 			ingestCmd.Usage()
 			os.Exit(1)
 		}
+		customSourceID := *sourceID
+		if customSourceID == "" {
+			customSourceID = *sourceIDAlias
+		}
 
-		if err := ingestRepository(tlsTransport, *routerAddr, *source, *ref, *sourceID, *ingestionType, *fetchType, *replicateData, *ingestClientID, *ingestToken); err != nil {
+		if err := ingestRepository(tlsTransport, *routerAddr, ingestSource, *ref, customSourceID, *ingestionType, *fetchType, *replicateData, *ingestClientID, *ingestToken); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: ingestion failed: %v\n", err)
 			os.Exit(1)
 		}
@@ -330,7 +340,7 @@ Usage:
   monofs-admin <command> [options]
 
 Commands:
-  ingest           Ingest a Git repository into the cluster
+  ingest           Ingest a Git repository or local directory into the cluster
   delete           Delete a repository from all nodes (cleanup)
   status           Show cluster status and health
   repos            Show repositories in the cluster
@@ -350,13 +360,17 @@ Commands:
 
 Examples:
   # Ingest repository (auto-detect branch from URL)
-  monofs-admin ingest --url=https://github.com/radryc/prompusher/tree/main
+  monofs-admin ingest --source=https://github.com/radryc/prompusher/tree/main
+
+  # Ingest a local directory or local Git repository (path must be readable
+  # by the router process; auto-detected when --ingestion-type is omitted)
+  monofs-admin ingest --source=/home/me/src/myrepo --source-id=myrepo
+
+  # Ingest with custom repo ID
+  monofs-admin ingest --source=https://github.com/owner/repo/tree/develop --source-id=myrepo
 
   # Delete repository to free memory
   monofs-admin delete --storage-id=<storage-id>
-
-  # Ingest with custom repo ID
-  monofs-admin ingest --url=https://github.com/owner/repo/tree/develop --repo-id=myrepo
 
   # Show cluster status
   monofs-admin status --router=localhost:9090
@@ -404,10 +418,17 @@ Examples:
   monofs-admin node-files --router=localhost:9090 --node-id=all --storage-id=<hash>
 
 Ingest Options:
-  --router     Router gRPC address (default: localhost:9090)
-  --url        Git repository URL (required, supports GitHub /tree/branch format)
-  --repo-id    Custom repository ID (optional, auto-generated from URL if empty)
-  --debug      Enable debug logging
+  --router          Router gRPC address (default: localhost:9090)
+  --source          Git URL or local directory path (required; supports GitHub /tree/branch format)
+  --ingestion-type  Backend: git, s3, or file (default: auto-detect local directories)
+  --ref             Git branch/tag/SHA (optional)
+  --source-id       Custom display path (optional, auto-generated from source if empty)
+  --fetch-type      Fetch backend: blob or git (default: blob)
+  --debug           Enable debug logging
+
+  Note: a file-ingestion path is resolved on the ROUTER host, not the client.
+  For a repository on your machine with a remote router, use the web UI's
+  "Local Directory -> Upload from this computer" option.
 
 Status Options:
   --router     Router gRPC address (default: localhost:9090)
@@ -494,6 +515,33 @@ func parseGitHubURL(rawURL string) (repoURL, branch string, err error) {
 	return repoURL, "main", nil
 }
 
+// resolveIngestionType returns the requested backend, or auto-detects a local
+// directory when the caller left the type unset. The path is checked on the
+// client so a plain local path does not get rejected as an invalid Git URL;
+// the router still validates that the same path is readable on its host.
+func resolveIngestionType(source, requested string) string {
+	requested = strings.ToLower(strings.TrimSpace(requested))
+	if requested != "" && requested != "auto" {
+		return requested
+	}
+	localPath := normalizeLocalSource(source)
+	if localPath != "" {
+		if info, err := os.Stat(localPath); err == nil && info.IsDir() {
+			return "file"
+		}
+	}
+	return "git"
+}
+
+// normalizeLocalSource strips a file:// scheme from a local source path.
+func normalizeLocalSource(source string) string {
+	source = strings.TrimSpace(source)
+	if strings.HasPrefix(source, "file://") {
+		return strings.TrimPrefix(source, "file://")
+	}
+	return source
+}
+
 // validateIngestionParams validates source and ref based on ingestion type
 func validateIngestionParams(source, ref, ingestionType string) error {
 	switch ingestionType {
@@ -502,7 +550,12 @@ func validateIngestionParams(source, ref, ingestionType string) error {
 			return fmt.Errorf("--source (repository URL) is required for Git ingestion")
 		}
 		if !strings.HasPrefix(source, "http://") && !strings.HasPrefix(source, "https://") && !strings.HasPrefix(source, "git@") {
-			return fmt.Errorf("invalid Git URL format (must start with http://, https://, or git@)")
+			return fmt.Errorf("invalid Git URL format (must start with http://, https://, or git@; use --ingestion-type=file for a local directory)")
+		}
+
+	case "file":
+		if source == "" {
+			return fmt.Errorf("--source (local directory path) is required for file ingestion")
 		}
 
 	case "go":
@@ -538,14 +591,19 @@ func validateIngestionParams(source, ref, ingestionType string) error {
 
 // ingestRepository ingests a source via the router.
 func ingestRepository(tr transport.Config, routerAddr, rawSource, ref, customSourceID, ingestionType, fetchType string, replicateData bool, clientID, token string) error {
+	ingestionType = resolveIngestionType(rawSource, ingestionType)
+
 	// Validate parameters
 	if err := validateIngestionParams(rawSource, ref, ingestionType); err != nil {
 		return err
 	}
 
-	// For Git, try to parse GitHub URL format if needed
+	// For Git, try to parse GitHub URL format if needed. Local sources are
+	// sent as filesystem paths so the router's file backend can open them.
 	source := rawSource
-	if ingestionType == "git" {
+	if ingestionType == "file" {
+		source = normalizeLocalSource(rawSource)
+	} else if ingestionType == "git" {
 		parsedURL, parsedBranch, err := parseGitHubURL(rawSource)
 		if err == nil {
 			source = parsedURL

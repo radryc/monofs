@@ -8,52 +8,122 @@ import type { IngestResponse } from '../types/api'
 const store = useAppStore()
 
 const ingestionType = ref('git')
+const fileSourceMode = ref<'upload' | 'path'>('upload')
 const source = ref('')
+const selectedFiles = ref<File[]>([])
+const selectedRoot = ref('')
 const refBranch = ref('')
 const sourceId = ref('')
 const fetchType = ref('blob')
 const loading = ref(false)
 const lastResult = ref<IngestResponse | null>(null)
 
-const sourceLabel = computed(() => ingestionType.value === 'git' ? 'Repository URL' : 'Source')
-const sourcePlaceholder = computed(() => 'https://github.com/user/repo.git')
+const isFile = computed(() => ingestionType.value === 'file')
+
+const sourceLabel = computed(() => {
+  if (!isFile.value) return 'Repository URL'
+  return fileSourceMode.value === 'upload' ? 'Local repository folder' : 'Path on router host'
+})
+
+const sourcePlaceholder = computed(() => {
+  if (!isFile.value) return 'https://github.com/user/repo.git'
+  if (fileSourceMode.value === 'upload') return 'Choose a folder from this computer'
+  return '/srv/repos/myrepo'
+})
+
+function onFolderChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const previousRoot = selectedRoot.value
+  selectedFiles.value = Array.from(input.files ?? [])
+  const first = selectedFiles.value[0] as (File & { webkitRelativePath?: string }) | undefined
+  selectedRoot.value = first?.webkitRelativePath?.split('/')[0] ?? ''
+  if (selectedRoot.value && (!sourceId.value.trim() || sourceId.value === previousRoot)) {
+    sourceId.value = selectedRoot.value
+  }
+}
+
+function isIgnoredUploadPath(relPath: string): boolean {
+  return relPath.split('/').includes('.git')
+}
 
 async function submit() {
-  if (!source.value.trim()) {
-    store.addToast('error', 'Source URL is required')
+  if (isFile.value && fileSourceMode.value === 'upload') {
+    if (selectedFiles.value.length === 0) {
+      store.addToast('error', 'Choose a folder to upload')
+      return
+    }
+  } else if (!source.value.trim()) {
+    store.addToast('error', isFile.value ? 'A local path is required' : 'Source URL is required')
     return
   }
+
   loading.value = true
   lastResult.value = null
   try {
-    const params = new URLSearchParams({
-      source: source.value.trim(),
-      ref: refBranch.value.trim(),
-      source_id: sourceId.value.trim(),
-      ingestion_type: ingestionType.value,
-      fetch_type: fetchType.value,
-      replicate_data: 'false',
-    })
-    const res = await fetch('/api/ingest', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: params.toString(),
-    })
-    const data: IngestResponse = await res.json()
+    let data: IngestResponse
+    if (isFile.value && fileSourceMode.value === 'upload') {
+      data = await uploadFolder()
+    } else {
+      data = await startIngest()
+    }
+
     lastResult.value = data
     if (data.success) {
-      store.addToast('success', `Ingestion started: ${source.value}`)
+      store.addToast('success', `Ingestion started: ${data.display_path || source.value || selectedRoot.value}`)
       source.value = ''
       refBranch.value = ''
       sourceId.value = ''
+      selectedFiles.value = []
+      selectedRoot.value = ''
     } else {
       store.addToast('error', data.message || 'Ingestion failed')
     }
   } catch (e) {
-    store.addToast('error', 'Network error')
+    store.addToast('error', e instanceof Error ? e.message : 'Network error')
   } finally {
     loading.value = false
   }
+}
+
+async function startIngest(): Promise<IngestResponse> {
+  const params = new URLSearchParams({
+    source: source.value.trim(),
+    ref: refBranch.value.trim(),
+    source_id: sourceId.value.trim(),
+    ingestion_type: ingestionType.value,
+    fetch_type: fetchType.value,
+    replicate_data: 'false',
+  })
+  const res = await fetch('/api/ingest', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: params.toString(),
+  })
+  return await res.json()
+}
+
+async function uploadFolder(): Promise<IngestResponse> {
+  const form = new FormData()
+  const displayPath = sourceId.value.trim() || selectedRoot.value || 'upload'
+  form.append('source_id', displayPath)
+  if (refBranch.value.trim()) {
+    form.append('ref', refBranch.value.trim())
+  }
+
+  let appended = 0
+  for (const file of selectedFiles.value) {
+    const relPath = file.webkitRelativePath || file.name
+    if (isIgnoredUploadPath(relPath)) continue
+    form.append('files', file, relPath)
+    form.append('paths', relPath)
+    appended++
+  }
+  if (appended === 0) {
+    throw new Error('The selected folder contains no uploadable files')
+  }
+
+  const res = await fetch('/api/ingest/file', { method: 'POST', body: form })
+  return await res.json()
 }
 </script>
 
@@ -78,13 +148,40 @@ async function submit() {
               class="w-full bg-slate-800/60 border border-slate-700/40 rounded-lg px-4 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-violet-500/60 focus:ring-1 focus:ring-violet-500/20"
             >
               <option value="git">Git Repository</option>
+              <option value="file">Local Directory</option>
               <option value="s3" disabled>S3 Bucket (Coming Soon)</option>
-              <option value="file" disabled>Local Filesystem (Coming Soon)</option>
             </select>
           </div>
 
-          <!-- Source URL -->
-          <div>
+          <!-- Local source mode -->
+          <div v-if="isFile">
+            <label class="block text-sm font-semibold text-slate-200 mb-2">Local Source</label>
+            <div class="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                @click="fileSourceMode = 'upload'"
+                class="px-3 py-2 rounded-lg text-sm font-medium border transition-colors"
+                :class="fileSourceMode === 'upload'
+                  ? 'bg-violet-600/20 text-violet-200 border-violet-500/40'
+                  : 'bg-slate-800/40 text-slate-400 border-slate-700/40 hover:text-slate-200'"
+              >
+                Upload from this computer
+              </button>
+              <button
+                type="button"
+                @click="fileSourceMode = 'path'"
+                class="px-3 py-2 rounded-lg text-sm font-medium border transition-colors"
+                :class="fileSourceMode === 'path'
+                  ? 'bg-violet-600/20 text-violet-200 border-violet-500/40'
+                  : 'bg-slate-800/40 text-slate-400 border-slate-700/40 hover:text-slate-200'"
+              >
+                Path on router host
+              </button>
+            </div>
+          </div>
+
+          <!-- Source input -->
+          <div v-if="!isFile || fileSourceMode === 'path'">
             <label class="block text-sm font-semibold text-slate-200 mb-2">
               {{ sourceLabel }} <span class="text-rose-400">*</span>
             </label>
@@ -95,11 +192,35 @@ async function submit() {
               required
               class="w-full bg-slate-800/60 border border-slate-700/40 rounded-lg px-4 py-2.5 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-violet-500/60 focus:ring-1 focus:ring-violet-500/20"
             />
-            <p class="text-xs text-slate-500 mt-1">Supports GitHub, GitLab, Gitea, etc.</p>
+            <p v-if="!isFile" class="text-xs text-slate-500 mt-1">Supports GitHub, GitLab, Gitea, etc.</p>
+            <p v-else class="text-xs text-slate-500 mt-1">
+              Must be a directory readable by the MonoFS router process. Use folder upload when the router is remote.
+            </p>
+          </div>
+
+          <!-- Folder upload -->
+          <div v-else>
+            <label class="block text-sm font-semibold text-slate-200 mb-2">
+              {{ sourceLabel }} <span class="text-rose-400">*</span>
+            </label>
+            <input
+              type="file"
+              webkitdirectory
+              directory
+              multiple
+              @change="onFolderChange"
+              class="block w-full text-sm text-slate-300 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-violet-600/20 file:text-violet-200 hover:file:bg-violet-600/30"
+            />
+            <p class="text-xs text-slate-500 mt-1">
+              The folder's working tree is uploaded to the router. Git internals (`.git`) are skipped.
+            </p>
+            <p v-if="selectedRoot" class="text-xs text-violet-300 mt-1">
+              Selected: {{ selectedRoot }} ({{ selectedFiles.length }} files)
+            </p>
           </div>
 
           <!-- Branch -->
-          <div>
+          <div v-if="!isFile">
             <label class="block text-sm font-medium text-slate-300 mb-2">Branch</label>
             <input
               v-model="refBranch"
@@ -126,7 +247,7 @@ async function submit() {
                 />
                 <p class="text-xs text-slate-500 mt-1">Custom display path for this source</p>
               </div>
-              <div>
+              <div v-if="!isFile">
                 <label class="block text-sm font-medium text-slate-300 mb-2">Storage Backend</label>
                 <select
                   v-model="fetchType"
@@ -156,7 +277,7 @@ async function submit() {
               </svg>
               Ingesting...
             </span>
-            <span v-else>Ingest Repository</span>
+            <span v-else>Ingest Source</span>
           </button>
         </form>
       </DataCard>
@@ -182,6 +303,7 @@ async function submit() {
           <div class="px-6 py-5 space-y-3 text-sm text-slate-400">
             <p><span class="text-slate-300 font-medium">Git (Lazy Fetch)</span> — Files are fetched on-demand from the remote Git repository.</p>
             <p><span class="text-slate-300 font-medium">Blob (Packager Archive)</span> — Repository is archived as a blob package and stored in the MetaStore. Recommended for most workloads.</p>
+            <p><span class="text-slate-300 font-medium">Local Directory</span> — Upload a folder from this computer, or ingest a path that already exists on the router host. Local Git repositories keep their commit metadata when ingested by path.</p>
             <p class="text-xs text-slate-500">Ingestion runs asynchronously. Check the Repositories page to monitor progress.</p>
           </div>
         </DataCard>

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -28,19 +29,132 @@ type Orchestrator struct {
 	runHistory []*PipelineRun
 	maxHistory int
 
+	// runStore persists snapshots so every router can serve run history.
+	runStore RunStore
+	// owner identifies this router; only the owner advances a run.
+	owner string
+	// cachedRuns mirrors the shared run history so UI polls never read the
+	// KVS. It is refreshed on run snapshot events and by a timer.
+	cachedRuns   map[string]*PipelineRun
+	runPipelines map[string]string
+	cacheAt      time.Time
+
 	// onRunFinished, when set, is invoked (in its own goroutine) when a
 	// run transitions into a terminal state.
 	onRunFinished func(run *PipelineRun)
 }
 
+// SetRunStore installs durable run persistence.
+func (o *Orchestrator) SetRunStore(store RunStore) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.runStore = store
+}
+
+// SetOwner sets the router identity that owns runs created here.
+func (o *Orchestrator) SetOwner(owner string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.owner = owner
+}
+
+// persistRun writes a best-effort snapshot outside the orchestrator lock.
+func (o *Orchestrator) persistRun(snapshot *PipelineRun) {
+	if snapshot == nil {
+		return
+	}
+	snapshot.Revision = time.Now().UnixNano()
+	o.mu.Lock()
+	store := o.runStore
+	o.cachedRuns[snapshot.RunID] = cloneRun(snapshot)
+	o.runPipelines[snapshot.RunID] = snapshot.PipelineName
+	o.mu.Unlock()
+	if store == nil {
+		return
+	}
+	if err := store.SaveRun(snapshot); err != nil {
+		o.logger.Warn("pipeline run snapshot save failed", "run_id", snapshot.RunID, "error", err)
+	}
+}
+
+// IngestRunSnapshot merges a snapshot observed from another router into the
+// cache. Older revisions never overwrite newer ones.
+func (o *Orchestrator) IngestRunSnapshot(run *PipelineRun) {
+	if run == nil || strings.TrimSpace(run.RunID) == "" {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if existing, ok := o.cachedRuns[run.RunID]; ok && existing.Revision > run.Revision {
+		return
+	}
+	o.cachedRuns[run.RunID] = cloneRun(run)
+	o.runPipelines[run.RunID] = run.PipelineName
+	// A restarted owner can adopt the snapshot and continue driving the run.
+	if run.Owner != "" && (o.owner == "" || run.Owner == o.owner) {
+		if _, ok := o.runs[run.RunID]; !ok {
+			o.runs[run.RunID] = cloneRun(run)
+		}
+	}
+}
+
+// StartRunHistorySync refreshes the shared run cache on a timer. Live updates
+// arrive through run snapshot change events; the timer is a safety net for a
+// missed event or a cold start.
+func (o *Orchestrator) StartRunHistorySync(stop <-chan struct{}, interval time.Duration) {
+	if interval <= 0 {
+		interval = 60 * time.Second
+	}
+	go func() {
+		o.refreshRunCache()
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				o.refreshRunCache()
+			}
+		}
+	}()
+}
+
+func (o *Orchestrator) refreshRunCache() {
+	o.mu.RLock()
+	store := o.runStore
+	o.mu.RUnlock()
+	if store == nil {
+		return
+	}
+	runs, err := store.ListRuns("", 200)
+	if err != nil {
+		if o.logger != nil {
+			o.logger.Warn("pipeline run history refresh failed", "error", err)
+		}
+		return
+	}
+	for _, run := range runs {
+		o.IngestRunSnapshot(run)
+	}
+	o.mu.Lock()
+	o.cacheAt = time.Now()
+	o.mu.Unlock()
+}
+
 func NewOrchestrator(queue *TaskQueue, logger *slog.Logger) *Orchestrator {
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
 	return &Orchestrator{
-		runs:       make(map[string]*PipelineRun),
-		configs:    make(map[string]*PipelineConfig),
-		tasks:      make(map[string]*Task),
-		queue:      queue,
-		logger:     logger,
-		maxHistory: 100,
+		runs:         make(map[string]*PipelineRun),
+		configs:      make(map[string]*PipelineConfig),
+		tasks:        make(map[string]*Task),
+		queue:        queue,
+		logger:       logger,
+		maxHistory:   100,
+		cachedRuns:   make(map[string]*PipelineRun),
+		runPipelines: make(map[string]string),
 	}
 }
 
@@ -75,7 +189,6 @@ func (o *Orchestrator) ListPipelines() []*PipelineConfig {
 
 func (o *Orchestrator) StartRun(cfg *PipelineConfig, event WebhookEvent, affected []string) (*PipelineRun, error) {
 	o.mu.Lock()
-	defer o.mu.Unlock()
 
 	if cfg.Concurrency != nil && cfg.Concurrency.CancelInProgress {
 		o.cancelExistingRuns(cfg.Name, cfg.Concurrency.Group)
@@ -83,6 +196,7 @@ func (o *Orchestrator) StartRun(cfg *PipelineConfig, event WebhookEvent, affecte
 
 	run := &PipelineRun{
 		RunID:        uuid.New().String(),
+		Owner:        o.owner,
 		PipelineName: cfg.Name,
 		State:        RunPending,
 		Trigger:      event.EventType,
@@ -115,6 +229,9 @@ func (o *Orchestrator) StartRun(cfg *PipelineConfig, event WebhookEvent, affecte
 		"run_id", run.RunID,
 		"trigger", event.EventType,
 	)
+	snapshot := cloneRun(run)
+	o.mu.Unlock()
+	o.persistRun(snapshot)
 
 	go o.executeRun(run, cfg, event, affected)
 
@@ -186,7 +303,9 @@ func (o *Orchestrator) executeRun(run *PipelineRun, cfg *PipelineConfig, event W
 		}
 	}
 
+	snapshot := cloneRun(run)
 	o.mu.Unlock()
+	o.persistRun(snapshot)
 
 	if notify {
 		o.notifyRunFinished(run)
@@ -406,10 +525,51 @@ func substituteNeedsOutputs(s string, resolver map[string]string) string {
 }
 
 func (o *Orchestrator) OnTaskResult(ctx context.Context, result *TaskResult) {
-	o.mu.Lock()
+	// Fast path: the cache knows this run belongs to another router, so skip
+	// the snapshot read entirely.
+	o.mu.RLock()
+	owner := ""
+	if cached := o.cachedRuns[result.RunID]; cached != nil {
+		owner = cached.Owner
+	}
+	o.mu.RUnlock()
+	if owner != "" && o.owner != "" && owner != o.owner {
+		return
+	}
 
+	o.mu.Lock()
 	run, ok := o.runs[result.RunID]
 	if !ok {
+		pipeline := o.runPipelines[result.RunID]
+		store := o.runStore
+		o.mu.Unlock()
+		if store == nil {
+			return
+		}
+		var (
+			loaded *PipelineRun
+			err    error
+		)
+		if pipeline != "" {
+			loaded, err = store.LoadRun(pipeline, result.RunID)
+		} else {
+			loaded, err = store.FindRun(result.RunID)
+		}
+		if err != nil || loaded == nil {
+			return
+		}
+		o.IngestRunSnapshot(loaded)
+		o.mu.Lock()
+		if existing, exists := o.runs[result.RunID]; exists {
+			run = existing
+		} else {
+			o.runs[result.RunID] = loaded
+			run = loaded
+		}
+	}
+	// Only the router that created the run advances it. Other routers keep
+	// the snapshot for display but must not enqueue duplicate downstream jobs.
+	if run.Owner != "" && o.owner != "" && run.Owner != o.owner {
 		o.mu.Unlock()
 		return
 	}
@@ -458,7 +618,9 @@ func (o *Orchestrator) OnTaskResult(ctx context.Context, result *TaskResult) {
 	}
 
 	newState := run.State
+	snapshot := cloneRun(run)
 	o.mu.Unlock()
+	o.persistRun(snapshot)
 
 	if !isTerminalRunState(prevState) && isTerminalRunState(newState) {
 		o.notifyRunFinished(run)
@@ -588,7 +750,9 @@ func (o *Orchestrator) CancelRun(runID string) error {
 	}
 
 	o.cancelRunLocked(run)
+	snapshot := cloneRun(run)
 	o.mu.Unlock()
+	o.persistRun(snapshot)
 
 	o.notifyRunFinished(run)
 	return nil
@@ -609,13 +773,34 @@ func (o *Orchestrator) cancelRunLocked(run *PipelineRun) {
 
 func (o *Orchestrator) GetRun(runID string) (*PipelineRun, error) {
 	o.mu.RLock()
-	defer o.mu.RUnlock()
-
 	run, ok := o.runs[runID]
-	if !ok {
+	pipeline := o.runPipelines[runID]
+	cached, cachedOK := o.cachedRuns[runID]
+	store := o.runStore
+	o.mu.RUnlock()
+	if ok {
+		return cloneRun(run), nil
+	}
+	if cachedOK && cached != nil {
+		return cloneRun(cached), nil
+	}
+	if store == nil {
 		return nil, fmt.Errorf("run not found: %s", runID)
 	}
-	return cloneRun(run), nil
+	var (
+		loaded *PipelineRun
+		err    error
+	)
+	if pipeline != "" {
+		loaded, err = store.LoadRun(pipeline, runID)
+	} else {
+		loaded, err = store.FindRun(runID)
+	}
+	if err != nil || loaded == nil {
+		return nil, fmt.Errorf("run not found: %s", runID)
+	}
+	o.IngestRunSnapshot(loaded)
+	return cloneRun(loaded), nil
 }
 
 func cloneRun(run *PipelineRun) *PipelineRun {
@@ -634,35 +819,67 @@ func cloneRun(run *PipelineRun) *PipelineRun {
 
 func (o *Orchestrator) ListRuns(pipelineName string, limit int) []*PipelineRun {
 	o.mu.RLock()
-	defer o.mu.RUnlock()
-
-	var result []*PipelineRun
+	seen := make(map[string]*PipelineRun, len(o.runHistory)+len(o.cachedRuns))
 	for i := len(o.runHistory) - 1; i >= 0; i-- {
 		run := o.runHistory[i]
-		if pipelineName == "" || run.PipelineName == pipelineName {
-			result = append(result, cloneRun(run))
-			if len(result) >= limit {
-				break
-			}
+		if run == nil {
+			continue
+		}
+		if pipelineName != "" && run.PipelineName != pipelineName {
+			continue
+		}
+		if _, ok := seen[run.RunID]; ok {
+			continue
+		}
+		seen[run.RunID] = cloneRun(run)
+	}
+	for runID, run := range o.runs {
+		if run == nil {
+			continue
+		}
+		if pipelineName != "" && run.PipelineName != pipelineName {
+			continue
+		}
+		if _, ok := seen[runID]; !ok {
+			seen[runID] = cloneRun(run)
 		}
 	}
-	if result == nil {
-		result = []*PipelineRun{}
+	for runID, run := range o.cachedRuns {
+		if run == nil {
+			continue
+		}
+		if pipelineName != "" && run.PipelineName != pipelineName {
+			continue
+		}
+		if _, ok := seen[runID]; !ok {
+			seen[runID] = cloneRun(run)
+		}
+	}
+	o.mu.RUnlock()
+
+	result := make([]*PipelineRun, 0, len(seen))
+	for _, run := range seen {
+		result = append(result, run)
+	}
+	sort.Slice(result, func(i, j int) bool {
+		if !result[i].CreatedAt.Equal(result[j].CreatedAt) {
+			return result[i].CreatedAt.After(result[j].CreatedAt)
+		}
+		return result[i].RunID > result[j].RunID
+	})
+	if limit > 0 && len(result) > limit {
+		result = result[:limit]
 	}
 	return result
 }
 
 func (o *Orchestrator) GetStats(pipelineName string) PipelineStats {
-	o.mu.RLock()
-	defer o.mu.RUnlock()
+	runs := o.ListRuns(pipelineName, 0)
 
 	stats := PipelineStats{}
 	var durations []int64
 
-	for _, run := range o.runHistory {
-		if pipelineName != "" && run.PipelineName != pipelineName {
-			continue
-		}
+	for _, run := range runs {
 		stats.TotalRuns++
 		switch run.State {
 		case RunSucceeded:

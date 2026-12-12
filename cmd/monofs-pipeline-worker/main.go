@@ -21,6 +21,7 @@ import (
 	"github.com/radryc/monofs/internal/worker"
 	"github.com/radryc/monofs/internal/worker/executor"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
 )
 
 var (
@@ -98,14 +99,24 @@ func main() {
 		os.Exit(1)
 	}
 
-	conn, err := grpc.NewClient(*routerAddr,
+	dialOpts := []grpc.DialOption{
 		transportOpt,
 		grpc.WithStatsHandler(telemetry.NewGRPCClientStatsHandler()),
-		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(64*1024*1024)),
+		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(64 * 1024 * 1024)),
 		grpc.WithConnectParams(grpc.ConnectParams{
 			MinConnectTimeout: 5 * time.Second,
 		}),
-	)
+	}
+	// The router authenticates gRPC calls from the authorization metadata.
+	// The worker's request-level GuardianToken is not enough once authz is
+	// enforcing, so attach the same token to every RPC.
+	if token := strings.TrimSpace(*guardianToken); token != "" {
+		dialOpts = append(dialOpts,
+			grpc.WithChainUnaryInterceptor(bearerUnaryClientInterceptor(token)),
+			grpc.WithChainStreamInterceptor(bearerStreamClientInterceptor(token)),
+		)
+	}
+	conn, err := grpc.NewClient(*routerAddr, dialOpts...)
 	if err != nil {
 		logger.Error("connect to router", "error", err)
 		os.Exit(1)
@@ -162,6 +173,10 @@ func main() {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+
+	// Advertise this worker to the UI. The heartbeat lives in the replicated
+	// /.workers/ prefix, so any router can list it.
+	go client.StartHeartbeat(ctx, *workerType)
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
@@ -297,5 +312,23 @@ func startExecutorServer(exec *executor.Executor, port int, token string, logger
 	}
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		logger.Error("executor server error", "error", err)
+	}
+}
+
+// bearerUnaryClientInterceptor attaches the worker's Guardian token to every
+// unary router call. The router's authz interceptor reads the bearer from gRPC
+// metadata, not from the request-level GuardianToken field.
+func bearerUnaryClientInterceptor(token string) grpc.UnaryClientInterceptor {
+	return func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+		ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token)
+		return invoker(ctx, method, req, reply, cc, opts...)
+	}
+}
+
+// bearerStreamClientInterceptor is the streaming counterpart.
+func bearerStreamClientInterceptor(token string) grpc.StreamClientInterceptor {
+	return func(ctx context.Context, desc *grpc.StreamDesc, cc *grpc.ClientConn, method string, streamer grpc.Streamer, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token)
+		return streamer(ctx, desc, cc, method, opts...)
 	}
 }

@@ -11,10 +11,11 @@ import (
 // fakeBackend records calls and returns scripted results so the Store's
 // backend routing, fallback and ordering contract can be tested without a KVS.
 type fakeBackend struct {
-	currentFn func(ctx context.Context, logicalPath string) (*Record, bool, error)
-	commitFn  func(ctx context.Context, changes []Commit) ([]*pb.GuardianFileVersion, error)
-	listFn    func(ctx context.Context, logicalPath string, pageSize int32, pageToken string) ([]*pb.GuardianFileVersion, string, error)
-	getFn     func(ctx context.Context, logicalPath, versionID string) (*pb.GuardianFileVersion, []byte, bool, bool, error)
+	currentFn    func(ctx context.Context, logicalPath string) (*Record, bool, error)
+	commitFn     func(ctx context.Context, changes []Commit) ([]*pb.GuardianFileVersion, error)
+	listFn       func(ctx context.Context, logicalPath string, pageSize int32, pageToken string) ([]*pb.GuardianFileVersion, string, error)
+	listPrefixFn func(ctx context.Context, prefix string, limit int32) ([]*pb.GuardianFileVersion, error)
+	getFn        func(ctx context.Context, logicalPath, versionID string) (*pb.GuardianFileVersion, []byte, bool, bool, error)
 
 	commitCalls   int
 	committed     []Commit
@@ -58,6 +59,13 @@ func (f *fakeBackend) List(ctx context.Context, logicalPath string, pageSize int
 		return f.listFn(ctx, logicalPath, pageSize, pageToken)
 	}
 	return nil, "", nil
+}
+
+func (f *fakeBackend) ListPrefix(ctx context.Context, prefix string, limit int32) ([]*pb.GuardianFileVersion, error) {
+	if f.listPrefixFn != nil {
+		return f.listPrefixFn(ctx, prefix, limit)
+	}
+	return nil, nil
 }
 
 func (f *fakeBackend) Get(ctx context.Context, logicalPath, versionID string) (*pb.GuardianFileVersion, []byte, bool, bool, error) {
@@ -299,4 +307,33 @@ func TestStoreBackendClosePropagates(t *testing.T) {
 	}
 	// Second Close must be safe.
 	store.Close()
+}
+
+func TestStoreListCurrentUnderPrefixMergesSharedBackend(t *testing.T) {
+	backend := &fakeBackend{
+		listPrefixFn: func(_ context.Context, prefix string, _ int32) ([]*pb.GuardianFileVersion, error) {
+			if prefix != "/.pipelines/" {
+				t.Fatalf("prefix = %q, want /.pipelines/", prefix)
+			}
+			return []*pb.GuardianFileVersion{
+				{LogicalPath: "/.pipelines/remote.yml", VersionId: "remote-1"},
+			}, nil
+		},
+	}
+	store := newBackendTestStore(t, backend, false)
+	got := store.ListCurrentUnderPrefix("/.pipelines", 10)
+	if len(got) != 1 || got[0].GetLogicalPath() != "/.pipelines/remote.yml" {
+		t.Fatalf("ListCurrentUnderPrefix = %+v, want the backend pipeline", got)
+	}
+}
+
+func TestStoreListCurrentUnderPrefixSkipsBackendForLocalPrefix(t *testing.T) {
+	backend := &fakeBackend{
+		listPrefixFn: func(context.Context, string, int32) ([]*pb.GuardianFileVersion, error) {
+			t.Fatal("backend must not be listed for a local prefix")
+			return nil, nil
+		},
+	}
+	store := newBackendTestStore(t, backend, false)
+	_ = store.ListCurrentUnderPrefix("/partitions", 10)
 }

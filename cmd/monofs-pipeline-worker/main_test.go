@@ -1,8 +1,12 @@
 package main
 
 import (
+	"context"
 	"net/http/httptest"
 	"testing"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
 )
 
 func TestExecutorRequestAuthorized(t *testing.T) {
@@ -29,5 +33,41 @@ func TestExecutorRequestAuthorized(t *testing.T) {
 				t.Fatalf("executorRequestAuthorized() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestBearerUnaryClientInterceptor(t *testing.T) {
+	var got string
+	invoker := func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, opts ...grpc.CallOption) error {
+		md, _ := metadata.FromOutgoingContext(ctx)
+		if values := md.Get("authorization"); len(values) > 0 {
+			got = values[0]
+		}
+		return nil
+	}
+	interceptor := bearerUnaryClientInterceptor("secret")
+	if err := interceptor(context.Background(), "/test", nil, nil, nil, invoker); err != nil {
+		t.Fatalf("interceptor: %v", err)
+	}
+	if got != "Bearer secret" {
+		t.Fatalf("authorization = %q, want %q", got, "Bearer secret")
+	}
+}
+
+func TestBearerStreamClientInterceptor(t *testing.T) {
+	var got string
+	streamer := func(ctx context.Context, desc *grpc.StreamDesc, cc *grpc.ClientConn, method string, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		md, _ := metadata.FromOutgoingContext(ctx)
+		if values := md.Get("authorization"); len(values) > 0 {
+			got = values[0]
+		}
+		return nil, nil
+	}
+	interceptor := bearerStreamClientInterceptor("secret")
+	if _, err := interceptor(context.Background(), &grpc.StreamDesc{}, nil, "/test", streamer); err != nil {
+		t.Fatalf("interceptor: %v", err)
+	}
+	if got != "Bearer secret" {
+		t.Fatalf("authorization = %q, want %q", got, "Bearer secret")
 	}
 }
