@@ -764,6 +764,14 @@ func main() {
 				http.Error(w, "checkpoint path escapes the checkpoint root", http.StatusForbidden)
 				return
 			}
+			// Pebble refuses a non-empty target. The checkpoint root is
+			// dedicated to backup jobs, so replace the previous snapshot.
+			if _, err := os.Stat(abs); err == nil {
+				if err := os.RemoveAll(abs); err != nil {
+					http.Error(w, err.Error(), http.StatusInternalServerError)
+					return
+				}
+			}
 			if err := srv.Checkpoint(abs); err != nil {
 				logger.Error("metadata checkpoint failed", "dir", abs, "error", err)
 				http.Error(w, err.Error(), http.StatusInternalServerError)
