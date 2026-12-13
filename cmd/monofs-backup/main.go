@@ -3,11 +3,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -37,12 +39,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return verifyCommand(args[1:], stdout, stderr)
 	case "restore-plan":
 		return restorePlanCommand(args[1:], stdout, stderr)
+	case "restore":
+		return restoreCommand(args[1:], stdout, stderr)
 	case "worker":
 		return workerCommand(args[1:], stdout, stderr)
 	case "drill":
 		return drillCommand(args[1:], stdout, stderr)
 	case "verify-chain":
 		return verifyChainCommand(args[1:], stdout, stderr)
+	case "upload":
+		return uploadCommand(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		usage(stdout)
 		return 0
@@ -60,10 +66,15 @@ func usage(w io.Writer) {
       [--encryption age|kms] [--daily 7] [--weekly 4] [--monthly 6] [--out file]
   monofs-backup verify --manifest FILE --dir DIR
   monofs-backup restore-plan --manifest FILE [--format json]
-  monofs-backup worker --dir DIR --out DIR [--unit name=path ...] [--interval 24h]
+  monofs-backup restore --manifest FILE --dir DIR --target DIR [--force] [--out report.json]
+  monofs-backup worker --dir DIR --out DIR [--unit name=path ...]
+      [--sqlite-unit name=/path/to.db ...] [--interval 24h]
       [--keep 10] [--encryption age|kms] [--key-id ID] [--once]
   monofs-backup drill --manifest FILE --dir DIR [--secret KEY] [--out file]
   monofs-backup verify-chain --dir MANIFEST_DIR
+  monofs-backup upload --dir MANIFEST_DIR --bucket BUCKET [--prefix P]
+      [--region R] [--endpoint URL]
+      [--object-lock-mode GOVERNANCE|COMPLIANCE --object-lock-until 8760h|RFC3339]
 `)
 }
 
@@ -178,6 +189,10 @@ func restorePlanCommand(args []string, stdout, stderr io.Writer) int {
 	flags.SetOutput(stderr)
 	manifestPath := flags.String("manifest", "", "manifest file (required)")
 	format := flags.String("format", "text", "text|json")
+	environment := flags.String("environment", "staging", "target environment (staging|production)")
+	forceProduction := flags.Bool("force-production", false, "confirm a production restore")
+	approvalPath := flags.String("approval", "", "signed restore approval JSON (required for production)")
+	approvalKey := flags.String("approval-key", os.Getenv("STRATA_BACKUP_APPROVAL_KEY"), "approval HMAC key (or STRATA_BACKUP_APPROVAL_KEY)")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -189,6 +204,27 @@ func restorePlanCommand(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "load manifest: %v\n", err)
 		return 1
+	}
+	production := strings.EqualFold(strings.TrimSpace(*environment), "production") || *forceProduction
+	if production {
+		if !*forceProduction {
+			fmt.Fprintln(stderr, "production restore requires --force-production")
+			return 1
+		}
+		if strings.TrimSpace(*approvalPath) == "" || strings.TrimSpace(*approvalKey) == "" {
+			fmt.Fprintln(stderr, "production restore requires --approval and STRATA_BACKUP_APPROVAL_KEY")
+			return 1
+		}
+		approval, err := backup.LoadRestoreApproval(*approvalPath)
+		if err != nil {
+			fmt.Fprintf(stderr, "load approval: %v\n", err)
+			return 1
+		}
+		if err := backup.AuthorizeProductionRestore(approval, *approvalKey, manifest.ID); err != nil {
+			fmt.Fprintf(stderr, "production restore denied: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "production restore authorized by %s (%s)\n", approval.Principal, approval.Reason)
 	}
 	byName := map[string]backup.UnitSnapshot{}
 	for _, unit := range manifest.Units {
@@ -218,6 +254,49 @@ func restorePlanCommand(args []string, stdout, stderr io.Writer) int {
 	}
 	for i, unit := range plan {
 		fmt.Fprintf(stdout, "%d. %-20s %s (%d objects)\n", i+1, unit.Name, unit.Method, unit.Objects)
+	}
+	return 0
+}
+
+func restoreCommand(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("restore", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	manifestPath := flags.String("manifest", "", "manifest file (required)")
+	dir := flags.String("dir", "", "backup root (required)")
+	target := flags.String("target", "", "isolated restore directory (required)")
+	force := flags.Bool("force", false, "overwrite a non-empty target")
+	out := flags.String("out", "", "write the restore report JSON here")
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if *manifestPath == "" || *dir == "" || *target == "" {
+		fmt.Fprintln(stderr, "--manifest, --dir, and --target are required")
+		return 2
+	}
+	manifest, err := loadManifest(*manifestPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "load manifest: %v\n", err)
+		return 1
+	}
+	result, err := backup.Restore(context.Background(), *manifest, *dir, *target, backup.RestoreOptions{Force: *force})
+	if err != nil {
+		fmt.Fprintf(stderr, "restore: %v\n", err)
+		return 1
+	}
+	for _, unit := range result.Units {
+		fmt.Fprintf(stdout, "restored %-20s %3d objects -> %s\n", unit.Name, unit.Objects, unit.Target)
+	}
+	fmt.Fprintf(stdout, "restored %d units in %s\n", len(result.Units), result.Duration.Round(time.Millisecond))
+	if *out != "" {
+		data, err := json.MarshalIndent(result, "", "  ")
+		if err != nil {
+			fmt.Fprintf(stderr, "encode report: %v\n", err)
+			return 1
+		}
+		if err := os.WriteFile(*out, append(data, '\n'), 0o600); err != nil {
+			fmt.Fprintf(stderr, "write report: %v\n", err)
+			return 1
+		}
 	}
 	return 0
 }
@@ -274,6 +353,46 @@ func verifyChainCommand(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	fmt.Fprintf(stdout, "verified chain of %d manifests\n", len(manifests))
+	return 0
+}
+
+func uploadCommand(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("upload", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	dir := flags.String("dir", "", "directory of manifests/reports (required)")
+	bucket := flags.String("bucket", "", "S3 bucket (required)")
+	prefix := flags.String("prefix", "strata-backups/", "object key prefix")
+	region := flags.String("region", os.Getenv("AWS_REGION"), "AWS region")
+	endpoint := flags.String("endpoint", os.Getenv("AWS_ENDPOINT_URL_S3"), "S3 endpoint (for MinIO or local testing)")
+	lockMode := flags.String("object-lock-mode", "", "GOVERNANCE|COMPLIANCE (enables Object Lock)")
+	lockUntil := flags.String("object-lock-until", "", "retention as a Go duration (8760h) or RFC3339 timestamp")
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if *dir == "" || *bucket == "" {
+		fmt.Fprintln(stderr, "--dir and --bucket are required")
+		return 2
+	}
+	var until time.Time
+	if strings.TrimSpace(*lockUntil) != "" {
+		if parsed, err := time.Parse(time.RFC3339, *lockUntil); err == nil {
+			until = parsed
+		} else if duration, err := time.ParseDuration(*lockUntil); err == nil {
+			until = time.Now().UTC().Add(duration)
+		} else {
+			fmt.Fprintf(stderr, "invalid --object-lock-until %q\n", *lockUntil)
+			return 2
+		}
+	}
+	uploaded, err := backup.UploadFiles(context.Background(), backup.UploadOptions{
+		Dir: *dir, Bucket: *bucket, Prefix: *prefix, Region: *region,
+		Endpoint: *endpoint, ObjectLockMode: *lockMode, ObjectLockUntil: until,
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "upload: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "uploaded %d objects to s3://%s/%s\n", uploaded, *bucket, *prefix)
 	return 0
 }
 
@@ -340,16 +459,20 @@ func workerCommand(args []string, stdout, stderr io.Writer) int {
 	interval := flags.Duration("interval", 24*time.Hour, "run interval")
 	keep := flags.Int("keep", 10, "manifests to keep (0 = keep all)")
 	once := flags.Bool("once", false, "run once and exit")
+	notifyURL := flags.String("notify-url", os.Getenv("STRATA_BACKUP_SENTINEL_URL"), "doctor-sentinel URL for failure alerts")
+	notifyToken := flags.String("notify-token", os.Getenv("STRATA_BACKUP_SENTINEL_TOKEN"), "doctor-sentinel bearer token")
 	var units stringList
 	flags.Var(&units, "unit", "unit name=relative/path (repeatable)")
+	var sqliteUnits stringList
+	flags.Var(&sqliteUnits, "sqlite-unit", "name=/path/to.db SQLite database snapshotted with VACUUM INTO (repeatable)")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
-	if *dir == "" || *out == "" || len(units) == 0 {
-		fmt.Fprintln(stderr, "--dir, --out, and at least one --unit are required")
+	if *dir == "" || *out == "" || (len(units) == 0 && len(sqliteUnits) == 0) {
+		fmt.Fprintln(stderr, "--dir, --out, and at least one --unit or --sqlite-unit are required")
 		return 2
 	}
-	sources := make([]backup.UnitSource, 0, len(units))
+	sources := make([]backup.UnitSource, 0, len(units)+len(sqliteUnits))
 	for _, raw := range units {
 		name, rel, ok := strings.Cut(raw, "=")
 		if !ok || strings.TrimSpace(name) == "" || strings.TrimSpace(rel) == "" {
@@ -357,6 +480,16 @@ func workerCommand(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		sources = append(sources, backup.UnitSource{Name: strings.TrimSpace(name), Path: rel})
+	}
+	type sqliteSource struct{ name, path string }
+	sqlites := make([]sqliteSource, 0, len(sqliteUnits))
+	for _, raw := range sqliteUnits {
+		name, path, ok := strings.Cut(raw, "=")
+		if !ok || strings.TrimSpace(name) == "" || strings.TrimSpace(path) == "" {
+			fmt.Fprintf(stderr, "invalid --sqlite-unit %q (want name=path)\n", raw)
+			return 2
+		}
+		sqlites = append(sqlites, sqliteSource{name: strings.TrimSpace(name), path: strings.TrimSpace(path)})
 	}
 	scheduler := &backup.Scheduler{
 		Root: *dir, OutputDir: *out, IDPrefix: *idPrefix,
@@ -368,9 +501,21 @@ func workerCommand(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	runOnce := func() bool {
+		units := append([]backup.UnitSource(nil), sources...)
+		for _, db := range sqlites {
+			rel := filepath.ToSlash(filepath.Join("sqlite", db.name+".db"))
+			if err := backup.VacuumInto(ctx, db.path, filepath.Join(*dir, filepath.FromSlash(rel))); err != nil {
+				fmt.Fprintf(stderr, "sqlite snapshot %s failed: %v\n", db.name, err)
+				postBackupAlert(*notifyURL, *notifyToken, db.name, err)
+				return false
+			}
+			units = append(units, backup.UnitSource{Name: db.name, Path: rel})
+		}
+		scheduler.Units = units
 		manifest, err := scheduler.RunOnce(ctx)
 		if err != nil {
 			fmt.Fprintf(stderr, "backup run failed: %v\n", err)
+			postBackupAlert(*notifyURL, *notifyToken, *idPrefix, err)
 			return false
 		}
 		fmt.Fprintf(stdout, "backup %s verified (%d units) -> %s\n", manifest.ID, len(manifest.Units), filepath.Join(*out, manifest.ID+".json"))
@@ -395,6 +540,42 @@ func workerCommand(args []string, stdout, stderr io.Writer) int {
 			}
 		}
 	}
+}
+
+// postBackupAlert sends the Alertmanager-compatible failure alert to Sentinel.
+// Notification is best-effort: the backup run already failed, and a delivery
+// error must not mask that.
+func postBackupAlert(rawURL, token, id string, runErr error) {
+	if strings.TrimSpace(rawURL) == "" || runErr == nil {
+		return
+	}
+	body, err := json.Marshal([]map[string]any{{
+		"labels": map[string]string{
+			"alertname": "BackupFailed", "severity": "critical",
+			"partition": "__backup__", "tenant": "default",
+		},
+		"annotations": map[string]string{
+			"summary":     "Strata backup run failed",
+			"description": fmt.Sprintf("backup %q failed: %v", id, runErr),
+		},
+		"startsAt": time.Now().UTC().Format(time.RFC3339),
+	}})
+	if err != nil {
+		return
+	}
+	req, err := http.NewRequest(http.MethodPost, strings.TrimRight(rawURL, "/")+"/api/v2/alerts", bytes.NewReader(body))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if strings.TrimSpace(token) != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return
+	}
+	_ = resp.Body.Close()
 }
 
 type stringList []string

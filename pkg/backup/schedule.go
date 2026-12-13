@@ -35,7 +35,7 @@ func BuildManifest(root, id string, sources []UnitSource, encryption Encryption,
 			return Manifest{}, fmt.Errorf("backup: unit %s: %w", name, err)
 		}
 		manifest.Units = append(manifest.Units, UnitSnapshot{
-			Name: name, Method: "prefix", Objects: count, Checksums: checksums,
+			Name: name, Path: filepath.ToSlash(rel), Method: "prefix", Objects: count, Checksums: checksums,
 		})
 	}
 	if err := manifest.Validate(); err != nil {

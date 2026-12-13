@@ -39,6 +39,7 @@ func (r Retention) Validate() error {
 // UnitSnapshot is one component's backup.
 type UnitSnapshot struct {
 	Name      string            `json:"name"`
+	Path      string            `json:"path,omitempty"`     // path relative to the backup root
 	Method    string            `json:"method"`             // checkpoint|prefix|sqlite|wal
 	Revision  string            `json:"revision,omitempty"` // CAS revision for prefix snapshots
 	Objects   int               `json:"objects,omitempty"`

@@ -325,3 +325,23 @@ func TestPrefixUpperBound(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckpointWhileOpen(t *testing.T) {
+	store := openTestStore(t)
+	if err := store.Update(func(tx Tx) error {
+		return tx.Put("bucket", []byte("k"), []byte("v"), 0)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "checkpoint")
+	if err := store.Checkpoint(dir); err != nil {
+		t.Fatalf("Checkpoint: %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("checkpoint entries=%d err=%v", len(entries), err)
+	}
+	if err := store.Checkpoint(""); err == nil {
+		t.Fatal("empty checkpoint directory accepted")
+	}
+}

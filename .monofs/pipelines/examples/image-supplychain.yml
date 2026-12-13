@@ -48,10 +48,18 @@ jobs:
           trivy image --format json --output .supplychain/scan.json --exit-code 0 \
             "$(cat .supplychain/image.txt)@$(cat .supplychain/digest.txt)"
 
-      - name: keyless sign
+      - name: sign
         run: |
-          cosign sign --yes \
-            "$(cat .supplychain/image.txt)@$(cat .supplychain/digest.txt)"
+          set -euo pipefail
+          IMAGE="$(cat .supplychain/image.txt)@$(cat .supplychain/digest.txt)"
+          # Air-gapped installs set SUPPLYCHAIN_KMS_KEY to a KMS URI
+          # (awskms://, gcpkms://, azurekms://) and SUPPLYCHAIN_SIGNER_IDENTITY
+          # to the same URI for the attestation. Otherwise sign keyless.
+          if [ -n "${SUPPLYCHAIN_KMS_KEY:-}" ]; then
+            cosign sign --yes --key "$SUPPLYCHAIN_KMS_KEY" "$IMAGE"
+          else
+            cosign sign --yes "$IMAGE"
+          fi
 
       - name: evaluate and attest
         uses: monofs/supplychain-evaluate@v1
@@ -62,6 +70,7 @@ jobs:
           secrets: .supplychain/secrets.json
           signature: "true"
           signatureIdentity: keyless
+          signatureIdentityEnv: SUPPLYCHAIN_SIGNER_IDENTITY
           tenant: default
           repo: monofs-server
           digestFile: .supplychain/digest.txt
