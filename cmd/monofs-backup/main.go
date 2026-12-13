@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/radryc/monofs/internal/metastore"
 	"github.com/radryc/monofs/pkg/backup"
 )
 
@@ -49,6 +50,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return verifyChainCommand(args[1:], stdout, stderr)
 	case "upload":
 		return uploadCommand(args[1:], stdout, stderr)
+	case "guardian-snapshot":
+		return guardianSnapshotCommand(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		usage(stdout)
 		return 0
@@ -75,6 +78,8 @@ func usage(w io.Writer) {
   monofs-backup upload --dir MANIFEST_DIR --bucket BUCKET [--prefix P]
       [--region R] [--endpoint URL]
       [--object-lock-mode GOVERNANCE|COMPLIANCE --object-lock-until 8760h|RFC3339]
+  monofs-backup guardian-snapshot --checkpoint DIR --out FILE
+      [--prefix guardian] [--prefix guardian-system]
 `)
 }
 
@@ -353,6 +358,46 @@ func verifyChainCommand(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	fmt.Fprintf(stdout, "verified chain of %d manifests\n", len(manifests))
+	return 0
+}
+
+func guardianSnapshotCommand(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("guardian-snapshot", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	checkpoint := flags.String("checkpoint", "", "metadata checkpoint directory (required)")
+	out := flags.String("out", "", "output NDJSON file (default stdout)")
+	var prefixes stringList
+	flags.Var(&prefixes, "prefix", "bucket prefix to export (default guardian, guardian-system)")
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if *checkpoint == "" {
+		fmt.Fprintln(stderr, "--checkpoint is required")
+		return 2
+	}
+	if len(prefixes) == 0 {
+		prefixes = stringList{"guardian", "guardian-system"}
+	}
+	target := stdout
+	var file *os.File
+	if *out != "" {
+		var err error
+		file, err = os.Create(*out)
+		if err != nil {
+			fmt.Fprintf(stderr, "create snapshot: %v\n", err)
+			return 1
+		}
+		defer file.Close()
+		target = file
+	}
+	count, err := metastore.ExportPrefixes(*checkpoint, prefixes, target)
+	if err != nil {
+		fmt.Fprintf(stderr, "snapshot: %v\n", err)
+		return 1
+	}
+	if *out != "" {
+		fmt.Fprintf(stdout, "exported %d Guardian state keys -> %s\n", count, *out)
+	}
 	return 0
 }
 
