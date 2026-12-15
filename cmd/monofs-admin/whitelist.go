@@ -14,6 +14,7 @@ import (
 func manageWhitelist(tr transport.Config, routerAddr, action, clientID, label string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	ctx = withAdminAuth(ctx)
 
 	conn, err := grpc.DialContext(ctx, routerAddr,
 		transportDialOption(tr),

@@ -198,10 +198,19 @@ func (h *BuilderHandler) builtinSupplyChainEvaluate(ctx context.Context, step St
 		tenant = "default"
 	}
 	if digest != "" && repo != "" {
+		// The signer identity is usually static (keyless OIDC subject), but an
+		// air-gapped KMS key URI is supplied at runtime per job. Allow the
+		// step to name an environment variable that overrides the value.
+		signatureIdentity := strings.TrimSpace(step.With["signatureIdentity"])
+		if envName := strings.TrimSpace(step.With["signatureIdentityEnv"]); envName != "" {
+			if value := strings.TrimSpace(os.Getenv(envName)); value != "" {
+				signatureIdentity = value
+			}
+		}
 		att := supplychain.Attestation{
 			Version: 1, Tenant: tenant, Repo: repo, Digest: digest,
 			Scan: report, Decision: decision, CreatedAt: now,
-			Signature:  strings.TrimSpace(step.With["signatureIdentity"]),
+			Signature:  signatureIdentity,
 			Provenance: strings.TrimSpace(step.With["provenanceIdentity"]),
 		}
 		if artifacts.SBOM {

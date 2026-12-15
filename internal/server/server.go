@@ -800,6 +800,12 @@ func (s *Server) isIntermediateDir(path string) bool {
 	return isIntermediate
 }
 
+// Checkpoint writes a consistent metadata checkpoint to dir. It is used by
+// the admin endpoint so a backup job can snapshot a live storage node.
+func (s *Server) Checkpoint(dir string) error {
+	return s.db.Checkpoint(dir)
+}
+
 // Register registers the server with a gRPC server.
 func (s *Server) Register(grpcServer *grpc.Server) {
 	pb.RegisterMonoFSServer(grpcServer, s)

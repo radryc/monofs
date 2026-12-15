@@ -3,13 +3,17 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
+	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"strconv"
@@ -188,6 +192,8 @@ func main() {
 
 	// Metrics
 	metricsAddr := flag.String("metrics-addr", ":9100", "Listen address for Prometheus /metrics endpoint (empty disables)")
+	adminToken := flag.String("admin-token", strings.TrimSpace(os.Getenv("MONOFS_ADMIN_TOKEN")), "Bearer token for /admin endpoints (empty disables them)")
+	checkpointRoot := flag.String("checkpoint-root", "", "Directory that may hold metadata checkpoints (default: parent of --db)")
 
 	// Access policy (repo-managed ACL) enforcement on read RPCs. Disabled
 	// unless a policy source is configured; observe unless --access-enforce.
@@ -711,9 +717,72 @@ func main() {
 	// Enable reflection for debugging with grpcurl
 	reflection.Register(grpcServer)
 
-	// Start diagnostics HTTP server (metrics; pprof only when
-	// MONOFS_DIAGNOSTICS_PPROF=true), separate from gRPC.
-	diagServer := diagnostics.StartServer(logger, "monofs-server", strings.TrimSpace(*metricsAddr))
+	// Start the diagnostics HTTP server (metrics; pprof only when
+	// MONOFS_DIAGNOSTICS_PPROF=true), separate from gRPC. The admin token
+	// additionally enables the metadata checkpoint endpoint used by the
+	// backup worker (P0-10 T1.1).
+	diagMux := diagnostics.NewHandler()
+	if token := strings.TrimSpace(*adminToken); token != "" {
+		root := strings.TrimSpace(*checkpointRoot)
+		if root == "" {
+			root = filepath.Dir(*dbPath)
+		}
+		absRoot, err := filepath.Abs(root)
+		if err != nil {
+			logger.Error("invalid checkpoint root", "error", err)
+			os.Exit(1)
+		}
+		diagMux.HandleFunc("/admin/checkpoint", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			auth := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+			if subtle.ConstantTimeCompare([]byte(auth), []byte(token)) != 1 {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			var req struct {
+				Dir string `json:"dir"`
+			}
+			if r.Body != nil {
+				_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req)
+			}
+			dir := strings.TrimSpace(req.Dir)
+			if dir == "" {
+				dir = filepath.Join(absRoot, "checkpoint-"+time.Now().UTC().Format("20060102T150405Z"))
+			}
+			if !filepath.IsAbs(dir) {
+				dir = filepath.Join(absRoot, dir)
+			}
+			abs, err := filepath.Abs(dir)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			if abs != absRoot && !strings.HasPrefix(abs, absRoot+string(os.PathSeparator)) {
+				http.Error(w, "checkpoint path escapes the checkpoint root", http.StatusForbidden)
+				return
+			}
+			// Pebble refuses a non-empty target. The checkpoint root is
+			// dedicated to backup jobs, so replace the previous snapshot.
+			if _, err := os.Stat(abs); err == nil {
+				if err := os.RemoveAll(abs); err != nil {
+					http.Error(w, err.Error(), http.StatusInternalServerError)
+					return
+				}
+			}
+			if err := srv.Checkpoint(abs); err != nil {
+				logger.Error("metadata checkpoint failed", "dir", abs, "error", err)
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			logger.Info("metadata checkpoint written", "dir", abs)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{"dir": abs})
+		})
+	}
+	diagServer := diagnostics.StartServerWithMux(logger, "monofs-server", strings.TrimSpace(*metricsAddr), diagMux)
 	defer diagnostics.ShutdownServer(logger, "monofs-server", diagServer)
 
 	// Start serving in background

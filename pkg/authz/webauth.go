@@ -2,7 +2,10 @@ package authz
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -152,7 +155,8 @@ type WebAuthenticator struct {
 	cfg WebAuthConfig
 
 	mu      sync.Mutex
-	pending map[string]pendingLogin // state -> pkce verifier
+	pending map[string]pendingLogin // state -> pkce verifier (same-process fast path)
+	stateAE cipher.AEAD             // encrypts the PKCE verifier cookie shared across routers
 
 	// endpointMu guards lazy discovery of the OAuth endpoints. Discovery is
 	// deferred until a login/callback/logout needs an endpoint so a process
@@ -170,8 +174,21 @@ type pendingLogin struct {
 	created  time.Time
 }
 
+// pendingCookie is the encrypted payload stored in the browser during the
+// redirect to the IdP. Routers are replicated behind one Service, so the
+// callback request may land on a different router than /auth/login. Keeping a
+// short-lived encrypted PKCE verifier in an HttpOnly cookie makes the flow
+// stateless and works across replicas (the encryption key is derived from the
+// shared OIDC client secret).
+type pendingCookie struct {
+	State    string `json:"s"`
+	Verifier string `json:"v"`
+	Expires  int64  `json:"e"`
+}
+
 const (
-	stateCookieName = "monofs_oauth_state"
+	stateCookieName    = "monofs_oauth_state"
+	verifierCookieName = "monofs_oauth_verifier"
 	// DefaultSessionCookieName is the browser session cookie set by the OIDC
 	// login flow. It is exported so middlewares can honour an existing session
 	// even when the login routes are not mounted.
@@ -245,12 +262,72 @@ func NewWebAuthenticator(ctx context.Context, cfg WebAuthConfig) (*WebAuthentica
 	if cfg.now == nil {
 		cfg.now = time.Now
 	}
+	stateKey := make([]byte, 32)
+	if secret := strings.TrimSpace(cfg.ClientSecret); secret != "" {
+		sum := sha256.Sum256([]byte("monofs-oauth-pending:" + secret))
+		copy(stateKey, sum[:])
+	} else if _, err := rand.Read(stateKey); err != nil {
+		return nil, fmt.Errorf("authz: generate state key: %w", err)
+	}
+	block, err := aes.NewCipher(stateKey)
+	if err != nil {
+		return nil, fmt.Errorf("authz: state cipher: %w", err)
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, fmt.Errorf("authz: state gcm: %w", err)
+	}
 	return &WebAuthenticator{
 		cfg:       cfg,
 		pending:   make(map[string]pendingLogin),
+		stateAE:   aead,
 		endpoints: cfg.Endpoints,
 		scopes:    filterSupportedScopes(cfg.Scopes, cfg.Endpoints.ScopesSupported),
 	}, nil
+}
+
+func (w *WebAuthenticator) encodePendingCookie(state, verifier string) (string, error) {
+	payload, err := json.Marshal(pendingCookie{
+		State:    state,
+		Verifier: verifier,
+		Expires:  w.cfg.now().Add(pendingLoginMaxAge).Unix(),
+	})
+	if err != nil {
+		return "", err
+	}
+	nonce := make([]byte, w.stateAE.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return "", err
+	}
+	sealed := w.stateAE.Seal(nonce, nonce, payload, []byte(stateCookieName))
+	return base64.RawURLEncoding.EncodeToString(sealed), nil
+}
+
+func (w *WebAuthenticator) decodePendingCookie(raw, state string) (pendingLogin, bool) {
+	if strings.TrimSpace(raw) == "" || w.stateAE == nil {
+		return pendingLogin{}, false
+	}
+	sealed, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil || len(sealed) < w.stateAE.NonceSize() {
+		return pendingLogin{}, false
+	}
+	nonce := sealed[:w.stateAE.NonceSize()]
+	ciphertext := sealed[w.stateAE.NonceSize():]
+	payload, err := w.stateAE.Open(nil, nonce, ciphertext, []byte(stateCookieName))
+	if err != nil {
+		return pendingLogin{}, false
+	}
+	var p pendingCookie
+	if err := json.Unmarshal(payload, &p); err != nil {
+		return pendingLogin{}, false
+	}
+	if p.State == "" || p.Verifier == "" || p.State != state {
+		return pendingLogin{}, false
+	}
+	if w.cfg.now().Unix() > p.Expires {
+		return pendingLogin{}, false
+	}
+	return pendingLogin{verifier: p.Verifier, created: time.Unix(p.Expires, 0).Add(-pendingLoginMaxAge)}, true
 }
 
 // ensureEndpoints resolves the OAuth endpoints, discovering them from the
@@ -363,6 +440,17 @@ func (w *WebAuthenticator) LoginHandler(rw http.ResponseWriter, r *http.Request)
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   int(pendingLoginMaxAge / time.Second),
 	})
+	if sealed, err := w.encodePendingCookie(state, pkce.Verifier); err == nil {
+		http.SetCookie(rw, &http.Cookie{
+			Name:     verifierCookieName,
+			Value:    sealed,
+			Path:     "/",
+			HttpOnly: true,
+			Secure:   w.cfg.Secure,
+			SameSite: http.SameSiteLaxMode,
+			MaxAge:   int(pendingLoginMaxAge / time.Second),
+		})
+	}
 	http.Redirect(rw, r, AuthCodeURL(eps.AuthURL, w.cfg.ClientID, w.cfg.RedirectURL, state, scopes, pkce), http.StatusFound)
 }
 
@@ -389,6 +477,13 @@ func (w *WebAuthenticator) CallbackHandler(rw http.ResponseWriter, r *http.Reque
 	pending, ok := w.pending[state]
 	delete(w.pending, state)
 	w.mu.Unlock()
+	if !ok {
+		// The callback can hit a different router replica than /auth/login.
+		// Fall back to the encrypted verifier cookie carried by the browser.
+		if c, err := r.Cookie(verifierCookieName); err == nil {
+			pending, ok = w.decodePendingCookie(c.Value, state)
+		}
+	}
 	if !ok {
 		http.Error(rw, "unknown or expired login state", http.StatusBadRequest)
 		return
@@ -422,6 +517,7 @@ func (w *WebAuthenticator) CallbackHandler(rw http.ResponseWriter, r *http.Reque
 
 	// Store the id_token directly — any router can verify it without shared session state.
 	http.SetCookie(rw, &http.Cookie{Name: stateCookieName, Path: "/", MaxAge: -1})
+	http.SetCookie(rw, &http.Cookie{Name: verifierCookieName, Path: "/", MaxAge: -1})
 	http.SetCookie(rw, &http.Cookie{
 		Name:     w.cfg.CookieName,
 		Value:    tok.IDToken,

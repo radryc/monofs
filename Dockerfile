@@ -142,6 +142,16 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
     -ldflags "-s -w -X main.Version=${VERSION} -X main.Commit=${COMMIT} -X main.BuildTime=${BUILD_TIME}" \
     -o /bin/monofs-admin ./cmd/monofs-admin
 
+FROM builder AS backup-builder
+
+ARG VERSION=dev
+ARG COMMIT=unknown
+ARG BUILD_TIME=unknown
+
+RUN CGO_ENABLED=0 GOOS=linux go build \
+    -ldflags "-s -w -X main.Version=${VERSION} -X main.Commit=${COMMIT} -X main.BuildTime=${BUILD_TIME}" \
+    -o /bin/monofs-backup ./cmd/monofs-backup
+
 FROM builder AS session-builder
 
 ARG VERSION=dev
@@ -213,6 +223,21 @@ EXPOSE 5000
 
 ENTRYPOINT ["monofs-registry"]
 CMD ["--addr=:5000"]
+
+# Backup worker image (P0-10). Runs `monofs-backup worker|drill|...` from a
+# CronJob. The backup root is a mounted volume; manifests/restore plans are
+# written next to it.
+FROM alpine:3.19 AS backup
+
+RUN apk add --no-cache ca-certificates curl sqlite
+RUN addgroup -S monofs && adduser -S monofs -G monofs
+RUN mkdir -p /backup && chown -R monofs:monofs /backup
+
+COPY --from=backup-builder /bin/monofs-backup /usr/local/bin/monofs-backup
+
+USER monofs
+WORKDIR /backup
+ENTRYPOINT ["monofs-backup"]
 
 # Server image
 FROM alpine:3.19 AS server

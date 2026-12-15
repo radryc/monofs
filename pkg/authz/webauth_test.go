@@ -129,6 +129,61 @@ func TestWebAuthFullFlow(t *testing.T) {
 	}
 }
 
+func TestWebAuthCallbackOnDifferentRouterReplica(t *testing.T) {
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		if r.Form.Get("grant_type") != "authorization_code" || r.Form.Get("code_verifier") == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(TokenResponse{AccessToken: "at", IDToken: "id-token-alice", TokenType: "Bearer"})
+	}))
+	defer tokenSrv.Close()
+
+	loginRouter := newWebTestAuthenticator(t, tokenSrv.URL)
+	callbackRouter := newWebTestAuthenticator(t, tokenSrv.URL)
+
+	loginRec := httptest.NewRecorder()
+	loginRouter.LoginHandler(loginRec, httptest.NewRequest(http.MethodGet, "/auth/login", nil))
+	if loginRec.Code != http.StatusFound {
+		t.Fatalf("login status = %d", loginRec.Code)
+	}
+	loc, _ := url.Parse(loginRec.Header().Get("Location"))
+	state := loc.Query().Get("state")
+	cookies := loginRec.Result().Cookies()
+	var hasState, hasVerifier bool
+	for _, c := range cookies {
+		if c.Name == stateCookieName {
+			hasState = true
+		}
+		if c.Name == verifierCookieName {
+			hasVerifier = true
+		}
+	}
+	if !hasState || !hasVerifier {
+		t.Fatalf("login must set state and verifier cookies, got state=%v verifier=%v", hasState, hasVerifier)
+	}
+
+	cbReq := httptest.NewRequest(http.MethodGet, "/auth/callback?code=abc&state="+state, nil)
+	for _, c := range cookies {
+		cbReq.AddCookie(c)
+	}
+	cbRec := httptest.NewRecorder()
+	callbackRouter.CallbackHandler(cbRec, cbReq)
+	if cbRec.Code != http.StatusFound {
+		t.Fatalf("cross-router callback expected 302, got %d (%s)", cbRec.Code, cbRec.Body.String())
+	}
+	issuedSession := false
+	for _, c := range cbRec.Result().Cookies() {
+		if c.Name == defaultSessionCK && c.Value != "" {
+			issuedSession = true
+		}
+	}
+	if !issuedSession {
+		t.Fatal("cross-router callback did not issue a session cookie")
+	}
+}
+
 func TestWebAuthCallbackStateMismatch(t *testing.T) {
 	wa := newWebTestAuthenticator(t, "http://idp/token")
 	req := httptest.NewRequest(http.MethodGet, "/auth/callback?code=abc&state=x", nil)

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 
 	"github.com/cockroachdb/pebble"
@@ -103,6 +104,16 @@ func Open(dir string, opts Options) (*Store, error) {
 		sync:     opts.Sync,
 		prefixes: make(map[string]bucketPrefix),
 	}, nil
+}
+
+// Checkpoint writes a consistent Pebble checkpoint (flushed WAL + hard links
+// where possible) into dir. It is safe while the store is serving reads and
+// writes, which is what the backup worker needs.
+func (s *Store) Checkpoint(dir string) error {
+	if strings.TrimSpace(dir) == "" {
+		return fmt.Errorf("metastore: checkpoint directory is required")
+	}
+	return s.db.Checkpoint(dir, pebble.WithFlushedWAL())
 }
 
 // Close closes the store.
