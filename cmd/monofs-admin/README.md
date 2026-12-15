@@ -22,7 +22,12 @@ make build-admin
 | `failover` | Show replication status and failover mappings |
 | `fetchers` | Show fetcher cluster status and statistics |
 | `node-files` | List files on a node or across all nodes |
-| `repos` | List all ingested repositories |
+| `repos` | List all ingested repositories (table/json) |
+| `upload` | Upload a local directory through the router multipart API |
+| `ls` | List workspace files (`/api/fs/ls` equivalent) |
+| `search` | Code search or search-indexer stats |
+| `cat` | Read a repository file's content |
+| `guardian` | Show Guardian partitions/clients known to MonoFS |
 | `rebalance` | Trigger rebalancing for a specific repository |
 | `rebuild-index` | Rebuild directory indexes for a repository |
 | `stats` | Show cluster or node statistics |
@@ -226,16 +231,38 @@ Ingest a Git repository, file path, or S3 prefix into the MonoFS cluster.
 | `--fetch-type` | `blob` or `git` (other values fall back to `blob`) | `blob` | No |
 | `--replicate-data` | Replicate blob data to the fetch backend during ingest | `false` | No |
 | `--client-id` | Client ID for the ingestion whitelist | - | No |
-| `--token` | Bearer token for the ingest RPC (defaults to `$MONOFS_TOKEN`) | env | No |
+| `--token` | Bearer token for router/node requests (defaults to `$MONOFS_TOKEN`) | env | No |
 | `--router` | Router gRPC address | `localhost:9090` | No |
 
-The ingest RPC has a 30-minute client timeout. Router and search gRPC require a
-bearer token by default, and `ingest` (plus `dogfood`, which reuses the same
-path) is the only admin command that attaches one. If `--token` is empty, pass
-the router's token via `MONOFS_TOKEN`, or run with
+The ingest RPC has a 30-minute client timeout. Every `monofs-admin` command
+(`status`, `repos`, `fetchers`, `delete`, `drain`, `stats`, failover, whitelist,
+node-files, etc.) now sends `--token` (or `$MONOFS_TOKEN`) as an HTTP
+`Authorization: Bearer` header or gRPC `authorization` metadata. If the token
+is empty, pass it with `--token`/`MONOFS_TOKEN`, or run the router with
 `MONOFS_GRPC_REQUIRE_TOKEN=false`/`--insecure-dev-disable-auth` on a local lab.
-The other commands (`status`, `delete`, `drain`, …) send no bearer token and
-fail `Unauthenticated` against the default configuration.
+
+`monofs-admin` is also the supported CLI replacement for the router HTTP calls
+used by scripts and the guided demo:
+
+| Raw router API | `monofs-admin` command |
+|---|---|
+| `GET /api/status` | `monofs-admin status --router <grpc>:9090 --http-router <http>:8080 [--format=json]` |
+| `GET /api/repositories` | `monofs-admin repos --router <http>:8080 [--format=table\|json]` |
+| `GET /api/fetchers` | `monofs-admin fetchers --router <http>:8080 [--detailed] [--format=table\|json]` |
+| `POST /api/ingest/file` (multipart) | `monofs-admin upload --router <http>:8080 --source ./dir --source-id <id>` |
+| `GET /api/fs/ls?path=/` | `monofs-admin ls --router <http>:8080 --path /` |
+| `GET /api/search/stats` | `monofs-admin search --router <http>:8080 --stats` |
+| `POST /api/search` | `monofs-admin search --router <http>:8080 --query "text" [--max-results N]` |
+| `POST /api/file/content` | `monofs-admin cat --router <http>:8080 --storage-id <id> --path <file> [--format=text\|json]` |
+| `GET /api/guardian/partitions` | `monofs-admin guardian --router <http>:8080 --action partitions` |
+| `GET /api/guardian/clients` | `monofs-admin guardian --router <http>:8080 --action clients` |
+
+All of these accept `--token` / `$MONOFS_TOKEN`, use the shared transport/TLS
+settings, and print JSON (or table where noted). `upload` walks the local
+directory (skipping `.git`) and posts the same `source_id`/`paths`/`files`
+multipart form the web UI uses, so it works when the router cannot see the
+caller's filesystem. `ingest --source <path>` remains for paths on the router
+host.
 
 #### Examples
 

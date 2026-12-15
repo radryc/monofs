@@ -56,6 +56,17 @@ func TestCommonUploadRoot(t *testing.T) {
 	if got := commonUploadRoot(entries); got != "" {
 		t.Fatalf("commonUploadRoot = %q, want empty", got)
 	}
+
+	// A single root-level file must not be mistaken for a shared directory.
+	entries = []uploadEntry{{path: "hello.txt"}}
+	if got := commonUploadRoot(entries); got != "" {
+		t.Fatalf("commonUploadRoot(%q) = %q, want empty", "hello.txt", got)
+	}
+
+	entries = []uploadEntry{{path: "myrepo/README.md"}}
+	if got := commonUploadRoot(entries); got != "myrepo" {
+		t.Fatalf("commonUploadRoot(myrepo/README.md) = %q, want myrepo", got)
+	}
 }
 
 func TestHandleIngestFileUploadRejectsDisabledLocalIngest(t *testing.T) {

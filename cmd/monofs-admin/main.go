@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
@@ -41,6 +42,11 @@ func main() {
 	fetchersCmd := flag.NewFlagSet("fetchers", flag.ExitOnError)
 	dogfoodCmd := flag.NewFlagSet("dogfood", flag.ExitOnError)
 	repairIndexCmd := flag.NewFlagSet("repair-namespace-index", flag.ExitOnError)
+	uploadCmd := flag.NewFlagSet("upload", flag.ExitOnError)
+	lsCmd := flag.NewFlagSet("ls", flag.ExitOnError)
+	searchCmd := flag.NewFlagSet("search", flag.ExitOnError)
+	catCmd := flag.NewFlagSet("cat", flag.ExitOnError)
+	guardianCmd := flag.NewFlagSet("guardian", flag.ExitOnError)
 
 	// Ingest flags
 	routerAddr := ingestCmd.String("router", "localhost:9090", "MonoFS router address")
@@ -60,7 +66,9 @@ func main() {
 	deleteStorageID := deleteCmd.String("storage-id", "", "Storage ID to delete (required)")
 
 	// Status flags
-	statusRouter := statusCmd.String("router", "localhost:9090", "MonoFS router address")
+	statusRouter := statusCmd.String("router", "localhost:9090", "MonoFS router gRPC address")
+	statusFormat := statusCmd.String("format", "table", "Output format: table or json")
+	statusHTTPRouter := statusCmd.String("http-router", "", "MonoFS router HTTP address for fetcher/search summaries (default: derive :8080)")
 
 	// NEW: Failover flags
 	failoverRouter := failoverCmd.String("router", "localhost:9090", "MonoFS router address")
@@ -73,6 +81,7 @@ func main() {
 
 	// Repos flags
 	reposRouter := reposCmd.String("router", "localhost:8080", "MonoFS router HTTP address")
+	reposFormat := reposCmd.String("format", "table", "Output format: table or json")
 
 	// Rebalance flags
 	rebalanceRouter := rebalanceCmd.String("router", "localhost:8080", "MonoFS router HTTP address")
@@ -124,6 +133,49 @@ func main() {
 	whitelistClientID := whitelistCmd.String("client-id", "", "Client ID to add/remove")
 	whitelistLabel := whitelistCmd.String("label", "", "Human-friendly label for the client (optional, used with add)")
 
+	// Upload flags (multipart upload through the router HTTP API)
+	uploadRouter := uploadCmd.String("router", "localhost:8080", "MonoFS router HTTP address")
+	uploadSource := uploadCmd.String("source", "", "Local directory to upload (required)")
+	uploadSourceID := uploadCmd.String("source-id", "", "Custom source ID (optional, defaults to directory name)")
+	uploadRef := uploadCmd.String("ref", "", "Optional branch/ref metadata")
+
+	// Filesystem listing flags
+	lsRouter := lsCmd.String("router", "localhost:8080", "MonoFS router HTTP address")
+	lsPath := lsCmd.String("path", "/", "Workspace path to list")
+
+	// Search flags
+	searchRouterAddr := searchCmd.String("router", "localhost:8080", "MonoFS router HTTP address")
+	searchQuery := searchCmd.String("query", "", "Code search query (required unless --stats)")
+	searchStorageID := searchCmd.String("storage-id", "", "Optional storage ID to constrain search")
+	searchMaxResults := searchCmd.Int("max-results", 20, "Maximum search results")
+	searchStats := searchCmd.Bool("stats", false, "Show search indexer statistics instead")
+
+	// File content flags
+	catRouter := catCmd.String("router", "localhost:8080", "MonoFS router HTTP address")
+	catStorageID := catCmd.String("storage-id", "", "Storage ID (required)")
+	catPath := catCmd.String("path", "", "File path inside repository (required)")
+	catFormat := catCmd.String("format", "text", "Output format: text or json")
+
+	// Guardian view flags
+	guardianRouter := guardianCmd.String("router", "localhost:8080", "MonoFS router HTTP address")
+	guardianAction := guardianCmd.String("action", "partitions", "View: partitions or clients")
+
+	// Shared bearer-token flag for every router/node command. Values default
+	// to $MONOFS_TOKEN so existing scripts keep working after upgrading.
+	commonToken := os.Getenv("MONOFS_TOKEN")
+	for _, fs := range []*flag.FlagSet{
+		deleteCmd, statusCmd, failoverCmd, rebuildIndexCmd, reposCmd,
+		rebalanceCmd, statsCmd, drainCmd, undrainCmd, triggerFailoverCmd,
+		clearFailoverCmd, nodeFilesCmd, fetchersCmd, whitelistCmd, dogfoodCmd,
+		uploadCmd, lsCmd, searchCmd, catCmd, guardianCmd,
+	} {
+		fs.StringVar(&commonToken, "token", commonToken, "Bearer token for authenticated router/node access (defaults to $MONOFS_TOKEN)")
+	}
+	parseCommon := func(fs *flag.FlagSet) {
+		fs.Parse(os.Args[2:])
+		setAdminAuthToken(commonToken)
+	}
+
 	if len(os.Args) < 2 {
 		printUsage()
 		os.Exit(1)
@@ -138,6 +190,7 @@ func main() {
 	switch os.Args[1] {
 	case "ingest":
 		ingestCmd.Parse(os.Args[2:])
+		setAdminAuthToken(*ingestToken)
 		ingestSource := *source
 		if ingestSource == "" {
 			ingestSource = *sourceAlias
@@ -158,7 +211,7 @@ func main() {
 		}
 
 	case "delete":
-		deleteCmd.Parse(os.Args[2:])
+		parseCommon(deleteCmd)
 		if *deleteStorageID == "" {
 			fmt.Fprintln(os.Stderr, "Error: --storage-id is required")
 			deleteCmd.Usage()
@@ -171,15 +224,15 @@ func main() {
 		}
 
 	case "status":
-		statusCmd.Parse(os.Args[2:])
+		parseCommon(statusCmd)
 
-		if err := showClusterStatus(tlsTransport, *statusRouter); err != nil {
+		if err := showClusterStatus(tlsTransport, *statusRouter, *statusFormat, *statusHTTPRouter); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: status check failed: %v\n", err)
 			os.Exit(1)
 		}
 
 	case "failover": // NEW
-		failoverCmd.Parse(os.Args[2:])
+		parseCommon(failoverCmd)
 
 		if err := showFailoverStatus(tlsTransport, *failoverRouter); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: failover status check failed: %v\n", err)
@@ -187,7 +240,7 @@ func main() {
 		}
 
 	case "rebuild-index":
-		rebuildIndexCmd.Parse(os.Args[2:])
+		parseCommon(rebuildIndexCmd)
 
 		if *rebuildStorageID == "" {
 			fmt.Fprintln(os.Stderr, "Error: --storage-id is required")
@@ -201,15 +254,15 @@ func main() {
 		}
 
 	case "repos":
-		reposCmd.Parse(os.Args[2:])
+		parseCommon(reposCmd)
 
-		if err := showRepositories(tlsTransport, *reposRouter); err != nil {
+		if err := showRepositories(tlsTransport, *reposRouter, *reposFormat); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: repos check failed: %v\n", err)
 			os.Exit(1)
 		}
 
 	case "rebalance":
-		rebalanceCmd.Parse(os.Args[2:])
+		parseCommon(rebalanceCmd)
 
 		if *rebalanceStorageID == "" {
 			fmt.Fprintln(os.Stderr, "Error: --storage-id is required")
@@ -223,7 +276,7 @@ func main() {
 		}
 
 	case "stats":
-		statsCmd.Parse(os.Args[2:])
+		parseCommon(statsCmd)
 
 		if err := showStatistics(tlsTransport, *statsRouter, *statsType, *statsFormat); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: stats failed: %v\n", err)
@@ -231,7 +284,7 @@ func main() {
 		}
 
 	case "drain":
-		drainCmd.Parse(os.Args[2:])
+		parseCommon(drainCmd)
 
 		if err := drainCluster(tlsTransport, *drainRouter, *drainReason); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: drain failed: %v\n", err)
@@ -239,7 +292,7 @@ func main() {
 		}
 
 	case "undrain":
-		undrainCmd.Parse(os.Args[2:])
+		parseCommon(undrainCmd)
 
 		if err := undrainCluster(tlsTransport, *undrainRouter); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: undrain failed: %v\n", err)
@@ -247,7 +300,7 @@ func main() {
 		}
 
 	case "trigger-failover":
-		triggerFailoverCmd.Parse(os.Args[2:])
+		parseCommon(triggerFailoverCmd)
 
 		if *triggerFailoverNodeID == "" {
 			fmt.Fprintln(os.Stderr, "Error: --node-id is required")
@@ -261,7 +314,7 @@ func main() {
 		}
 
 	case "clear-failover":
-		clearFailoverCmd.Parse(os.Args[2:])
+		parseCommon(clearFailoverCmd)
 
 		if *clearFailoverNodeID == "" {
 			fmt.Fprintln(os.Stderr, "Error: --node-id is required")
@@ -275,7 +328,7 @@ func main() {
 		}
 
 	case "node-files":
-		nodeFilesCmd.Parse(os.Args[2:])
+		parseCommon(nodeFilesCmd)
 
 		if *nodeFilesNodeID == "" {
 			fmt.Fprintln(os.Stderr, "Error: --node-id is required")
@@ -289,7 +342,7 @@ func main() {
 		}
 
 	case "fetchers":
-		fetchersCmd.Parse(os.Args[2:])
+		parseCommon(fetchersCmd)
 
 		if err := showFetchers(tlsTransport, *fetchersRouter, *fetchersFormat, *fetchersDetailed); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: fetchers failed: %v\n", err)
@@ -297,7 +350,7 @@ func main() {
 		}
 
 	case "whitelist":
-		whitelistCmd.Parse(os.Args[2:])
+		parseCommon(whitelistCmd)
 
 		if err := manageWhitelist(tlsTransport, *whitelistRouter, *whitelistAction, *whitelistClientID, *whitelistLabel); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: whitelist failed: %v\n", err)
@@ -305,10 +358,50 @@ func main() {
 		}
 
 	case "dogfood":
-		dogfoodCmd.Parse(os.Args[2:])
+		parseCommon(dogfoodCmd)
 
 		if err := dogfoodRepositories(tlsTransport, *dogfoodRouter, *dogfoodRepos, *dogfoodExclude); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: dogfood failed: %v\n", err)
+			os.Exit(1)
+		}
+
+	case "upload":
+		parseCommon(uploadCmd)
+		if strings.TrimSpace(*uploadSource) == "" {
+			fmt.Fprintln(os.Stderr, "Error: --source is required")
+			uploadCmd.Usage()
+			os.Exit(1)
+		}
+		if err := uploadLocalRepository(tlsTransport, *uploadRouter, *uploadSource, *uploadSourceID, *uploadRef); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: upload failed: %v\n", err)
+			os.Exit(1)
+		}
+
+	case "ls":
+		parseCommon(lsCmd)
+		if err := listFilesystem(tlsTransport, *lsRouter, *lsPath); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: ls failed: %v\n", err)
+			os.Exit(1)
+		}
+
+	case "search":
+		parseCommon(searchCmd)
+		if err := searchRouter(tlsTransport, *searchRouterAddr, *searchQuery, *searchStorageID, *searchMaxResults, *searchStats); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: search failed: %v\n", err)
+			os.Exit(1)
+		}
+
+	case "cat":
+		parseCommon(catCmd)
+		if err := readFileContent(tlsTransport, *catRouter, *catStorageID, *catPath, *catFormat); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: cat failed: %v\n", err)
+			os.Exit(1)
+		}
+
+	case "guardian":
+		parseCommon(guardianCmd)
+		if err := showGuardianView(tlsTransport, *guardianRouter, *guardianAction); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: guardian failed: %v\n", err)
 			os.Exit(1)
 		}
 
@@ -342,8 +435,13 @@ Usage:
 Commands:
   ingest           Ingest a Git repository or local directory into the cluster
   delete           Delete a repository from all nodes (cleanup)
-  status           Show cluster status and health
-  repos            Show repositories in the cluster
+  status           Show cluster status and health (table/json)
+  repos            Show repositories in the cluster (table/json)
+  upload           Upload a local directory via the router multipart API
+  ls               List workspace files (/api/fs/ls equivalent)
+  search           Search code or show search indexer stats
+  cat              Read a repository file's content
+  guardian         Show Guardian partitions/clients known to MonoFS
   rebalance        Trigger rebalancing for a specific repository
   failover         Show failover status and node backup mappings
   rebuild-index    Rebuild directory indexes for a repository
@@ -375,8 +473,12 @@ Examples:
   # Show cluster status
   monofs-admin status --router=localhost:9090
   
-  # Show repositories
+  # Show repositories (table or JSON)
   monofs-admin repos --router=localhost:8080
+  monofs-admin repos --router=localhost:8080 --format=json
+
+  # All router commands use --token (default $MONOFS_TOKEN) for auth
+  monofs-admin status --router=localhost:9090 --token="$MONOFS_TOKEN"
 
   # Trigger rebalancing for a repository
   monofs-admin rebalance --router=localhost:8080 --storage-id=<hash>
@@ -430,9 +532,18 @@ Ingest Options:
   For a repository on your machine with a remote router, use the web UI's
   "Local Directory -> Upload from this computer" option.
 
+Common Options:
+  --token      Bearer token for router/node authentication (default: $MONOFS_TOKEN)
+  --router     Router address (gRPC :9090 or HTTP :8080 depending on command)
+
 Status Options:
   --router     Router gRPC address (default: localhost:9090)
   --debug      Enable debug logging
+
+Repos Options:
+  --router     Router HTTP address (default: localhost:8080)
+  --format     Output format: table or json (default: table)
+  --token      Bearer token (default: $MONOFS_TOKEN)
 
 Failover Options:
   --router     Router gRPC address (default: localhost:9090)
@@ -773,6 +884,7 @@ func deleteRepository(tr transport.Config, routerAddr, storageID string) error {
 	// Delete with extended timeout (5 minutes max)
 	deleteCtx, deleteCancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer deleteCancel()
+	deleteCtx = withAdminAuth(deleteCtx)
 
 	resp, err := client.DeleteRepository(deleteCtx, &pb.DeleteRepositoryRequest{
 		StorageId: storageID,
@@ -794,9 +906,10 @@ func deleteRepository(tr transport.Config, routerAddr, storageID string) error {
 }
 
 // showClusterStatus displays cluster health and node information.
-func showClusterStatus(tr transport.Config, routerAddr string) error {
+func showClusterStatus(tr transport.Config, routerAddr, format, httpRouter string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	ctx = withAdminAuth(ctx)
 
 	conn, err := grpc.DialContext(ctx, routerAddr,
 		transportDialOption(tr),
@@ -814,6 +927,61 @@ func showClusterStatus(tr transport.Config, routerAddr string) error {
 	})
 	if err != nil {
 		return fmt.Errorf("get cluster info: %w", err)
+	}
+
+	if strings.EqualFold(strings.TrimSpace(format), "json") {
+		nodes := make([]map[string]any, 0, len(resp.Nodes))
+		healthy := 0
+		for _, node := range resp.Nodes {
+			if node.Healthy {
+				healthy++
+			}
+			status := "Unknown"
+			kvs := map[string]any{}
+			if node.Metadata != nil {
+				if node.Metadata["status"] != "" {
+					status = node.Metadata["status"]
+				}
+				kvs = map[string]any{
+					"enabled":        node.Metadata["kvs_enabled"] == "true",
+					"healthy":        node.Metadata["kvs_healthy"] == "true",
+					"mode":           node.Metadata["kvs_mode"],
+					"role":           node.Metadata["kvs_role"],
+					"leader_id":      node.Metadata["kvs_leader_id"],
+					"leader_address": node.Metadata["kvs_leader_address"],
+					"term":           node.Metadata["kvs_term"],
+					"peer_count":     node.Metadata["kvs_peer_count"],
+				}
+			}
+			nodes = append(nodes, map[string]any{
+				"id":               node.NodeId,
+				"address":          node.Address,
+				"healthy":          node.Healthy,
+				"status":           status,
+				"weight":           node.Weight,
+				"file_count":       node.TotalFiles,
+				"disk_free_bytes":  node.DiskFreeBytes,
+				"disk_used_bytes":  node.DiskUsedBytes,
+				"disk_total_bytes": node.DiskTotalBytes,
+				"kvs":              kvs,
+			})
+		}
+		payload := map[string]any{
+			"cluster_id":    resp.ClusterId,
+			"version":       resp.Version,
+			"total_nodes":   len(resp.Nodes),
+			"healthy_nodes": healthy,
+			"nodes":         nodes,
+		}
+		encoded, err := json.MarshalIndent(payload, "", "  ")
+		if err != nil {
+			return err
+		}
+		fmt.Println(string(encoded))
+		return nil
+	}
+	if !strings.EqualFold(strings.TrimSpace(format), "table") && strings.TrimSpace(format) != "" {
+		return fmt.Errorf("unknown format %q (use table or json)", format)
 	}
 
 	// Print cluster header
@@ -996,8 +1164,13 @@ func showClusterStatus(tr transport.Config, routerAddr string) error {
 		fmt.Printf("\n")
 	}
 
+	httpAddr := strings.TrimSpace(httpRouter)
+	if httpAddr == "" {
+		httpAddr = strings.Replace(routerAddr, ":9090", ":8080", 1)
+	}
+
 	// Fetch and display Fetcher status summary
-	fetcherStats := fetchFetcherStatsSummary(tr, routerAddr)
+	fetcherStats := fetchFetcherStatsSummary(tr, httpAddr)
 	if fetcherStats != nil {
 		healthIcon := "[OK]"
 		if fetcherStats.healthyFetchers < fetcherStats.totalFetchers {
@@ -1018,7 +1191,7 @@ func showClusterStatus(tr transport.Config, routerAddr string) error {
 	}
 
 	// Fetch and display Search/Indexer status summary
-	searchStats := fetchSearchStatsSummary(tr, routerAddr)
+	searchStats := fetchSearchStatsSummary(tr, httpAddr)
 	if searchStats != nil {
 		healthIcon := "[OK]"
 		if searchStats.failedJobs > 0 {
@@ -1041,7 +1214,7 @@ func showClusterStatus(tr transport.Config, routerAddr string) error {
 	}
 
 	// Fetch and display Predictor status summary
-	predictorStats := fetchPredictorStatsSummary(tr, routerAddr)
+	predictorStats := fetchPredictorStatsSummary(tr, httpAddr)
 	if predictorStats != nil {
 		fmt.Printf("PREDICTOR (Prefetch Intelligence)\n")
 		if predictorStats.enabledNodes == 0 {
@@ -1079,9 +1252,7 @@ type fetcherStatsSummary struct {
 }
 
 // fetchFetcherStatsSummary fetches fetcher cluster stats via HTTP
-func fetchFetcherStatsSummary(tr transport.Config, routerAddr string) *fetcherStatsSummary {
-	// Convert gRPC address (host:9090) to HTTP address (host:8080)
-	httpAddr := strings.Replace(routerAddr, ":9090", ":8080", 1)
+func fetchFetcherStatsSummary(tr transport.Config, httpAddr string) *fetcherStatsSummary {
 	apiURL := tr.HTTPURL(httpAddr) + "/api/fetchers"
 
 	client := transportHTTPClient(tr, &http.Client{Timeout: 5 * time.Second})
@@ -1119,9 +1290,7 @@ type searchStatsSummary struct {
 }
 
 // fetchSearchStatsSummary fetches search stats via HTTP
-func fetchSearchStatsSummary(tr transport.Config, routerAddr string) *searchStatsSummary {
-	// Convert gRPC address (host:9090) to HTTP address (host:8080)
-	httpAddr := strings.Replace(routerAddr, ":9090", ":8080", 1)
+func fetchSearchStatsSummary(tr transport.Config, httpAddr string) *searchStatsSummary {
 	apiURL := tr.HTTPURL(httpAddr) + "/api/search/stats"
 
 	client := transportHTTPClient(tr, &http.Client{Timeout: 5 * time.Second})
@@ -1170,9 +1339,7 @@ type predictorStatsSummary struct {
 }
 
 // fetchPredictorStatsSummary fetches predictor stats via router HTTP API
-func fetchPredictorStatsSummary(tr transport.Config, routerAddr string) *predictorStatsSummary {
-	// Convert gRPC address (host:9090) to HTTP address (host:8080)
-	httpAddr := strings.Replace(routerAddr, ":9090", ":8080", 1)
+func fetchPredictorStatsSummary(tr transport.Config, httpAddr string) *predictorStatsSummary {
 	apiURL := tr.HTTPURL(httpAddr) + "/api/predictor"
 
 	client := transportHTTPClient(tr, &http.Client{Timeout: 5 * time.Second})
@@ -1214,6 +1381,7 @@ func fetchPredictorStatsSummary(tr transport.Config, routerAddr string) *predict
 func showFailoverStatus(tr transport.Config, routerAddr string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	ctx = withAdminAuth(ctx)
 
 	conn, err := grpc.DialContext(ctx, routerAddr,
 		transportDialOption(tr),
@@ -1372,7 +1540,7 @@ func rebuildDirectoryIndex(tr transport.Config, routerAddr, storageID string, us
 	defer conn.Close()
 
 	routerClient := pb.NewMonoFSRouterClient(conn)
-	ctx := context.Background()
+	ctx := withAdminAuth(context.Background())
 
 	// Get cluster information to find all nodes
 	if debug {
@@ -1458,7 +1626,7 @@ func rebuildDirectoryIndex(tr transport.Config, routerAddr, storageID string, us
 }
 
 // showRepositories displays all repositories in the cluster via HTTP API.
-func showRepositories(tr transport.Config, routerAddr string) error {
+func showRepositories(tr transport.Config, routerAddr, format string) error {
 	// Use HTTP API to get repositories (same as UI)
 	url := tr.HTTPURL(routerAddr) + "/api/repositories"
 
@@ -1469,9 +1637,26 @@ func showRepositories(tr transport.Config, routerAddr string) error {
 	}
 	defer resp.Body.Close()
 
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return fmt.Errorf("failed to read response: %w", err)
+	}
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("API error: %s - %s", resp.Status, string(body))
+		return fmt.Errorf("API error: %s - %s", resp.Status, strings.TrimSpace(string(body)))
+	}
+
+	if strings.EqualFold(strings.TrimSpace(format), "json") {
+		var pretty bytes.Buffer
+		if err := json.Indent(&pretty, body, "", "  "); err != nil {
+			return fmt.Errorf("failed to decode response: %w", err)
+		}
+		fmt.Println(pretty.String())
+		return nil
+	}
+	if strings.EqualFold(strings.TrimSpace(format), "table") || strings.TrimSpace(format) == "" {
+		// fall through to table rendering
+	} else {
+		return fmt.Errorf("unknown format %q (use table or json)", format)
 	}
 
 	var data struct {
@@ -1492,7 +1677,7 @@ func showRepositories(tr transport.Config, routerAddr string) error {
 		CurrentTopologyVersion int64 `json:"current_topology_version"`
 	}
 
-	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
+	if err := json.Unmarshal(body, &data); err != nil {
 		return fmt.Errorf("failed to decode response: %w", err)
 	}
 
@@ -1604,6 +1789,7 @@ func triggerRebalance(tr transport.Config, routerAddr, storageID string) error {
 func showStatistics(tr transport.Config, routerAddr, statsType, format string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	ctx = withAdminAuth(ctx)
 
 	// Create gRPC connection
 	conn, err := grpc.DialContext(ctx, routerAddr,
@@ -1764,6 +1950,7 @@ func truncate(s string, maxLen int) string {
 func triggerFailover(tr transport.Config, routerAddr, nodeID string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	ctx = withAdminAuth(ctx)
 
 	conn, err := grpc.DialContext(ctx, routerAddr,
 		transportDialOption(tr),
@@ -1818,6 +2005,7 @@ func triggerFailover(tr transport.Config, routerAddr, nodeID string) error {
 func clearFailover(tr transport.Config, routerAddr, nodeID string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	ctx = withAdminAuth(ctx)
 
 	// First, get cluster info to find the node's address
 	conn, err := grpc.DialContext(ctx, routerAddr,
@@ -1899,6 +2087,7 @@ func clearFailover(tr transport.Config, routerAddr, nodeID string) error {
 func showNodeFiles(tr transport.Config, routerAddr, nodeID, storageID, format string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
+	ctx = withAdminAuth(ctx)
 
 	// First, get cluster info to find the node's address
 	conn, err := grpc.DialContext(ctx, routerAddr,
@@ -2509,7 +2698,7 @@ func dogfoodRepositories(tr transport.Config, routerAddr, reposFilter, excludeFi
 
 		fmt.Fprintf(os.Stderr, "=== ingest repo: %s (%s) ===\n", name, ref)
 
-		if err := ingestRepository(tr, routerAddr, source, ref, "", "git", "blob", false, "", os.Getenv("MONOFS_TOKEN")); err != nil {
+		if err := ingestRepository(tr, routerAddr, source, ref, "", "git", "blob", false, "", adminAuthToken); err != nil {
 			failures = append(failures, name)
 			fmt.Fprintf(os.Stderr, "WARNING: ingest failed for %s: %v\n", name, err)
 			continue

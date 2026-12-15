@@ -672,10 +672,13 @@ func commonUploadRoot(entries []uploadEntry) string {
 		if !ok {
 			continue
 		}
-		top := clean
-		if idx := strings.IndexByte(clean, '/'); idx >= 0 {
-			top = clean[:idx]
+		// A root-level file (no "/") is not a shared directory prefix; treating
+		// it as one would cause the upload loop to skip the only file.
+		idx := strings.IndexByte(clean, '/')
+		if idx < 0 {
+			return ""
 		}
+		top := clean[:idx]
 		if root == "" {
 			root = top
 			continue
