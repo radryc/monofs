@@ -22,6 +22,7 @@ func TestNewShardedClientConfig(t *testing.T) {
 		logger,
 		true,
 		"test-token",
+		"",
 		transport.Config{},
 	)
 

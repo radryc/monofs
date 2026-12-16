@@ -366,7 +366,7 @@ Publish applies a deny-list for `.env`, keys, `secrets/`, etc. Source push does 
 
 ### 6.4 Low / hardening
 
-- `monofs-admin ingest` accepts `--token` (defaults to `MONOFS_TOKEN`) and attaches it as a bearer token. The other gRPC commands (`status`, `delete`, `drain`, `undrain`, `failover`, whitelist, …) have no token flag and send no bearer token, so they fail `Unauthenticated` against the default router configuration unless `MONOFS_GRPC_REQUIRE_TOKEN=false`/dev auth is used.
+- `monofs-admin` commands attach `--token` (defaults to `$MONOFS_TOKEN`) as an HTTP `Authorization: Bearer` header for router HTTP endpoints (`repos`, `fetchers`, `rebalance`) and as gRPC `authorization` metadata for router/node RPCs (`status`, `delete`, `drain`, `undrain`, `failover`, stats, whitelist, node-files, …). Without a token they fail `Unauthenticated`/`401` against the default router configuration; local labs can use `MONOFS_GRPC_REQUIRE_TOKEN=false`/dev auth.
 - `Authenticate` accepts any token and returns a 24-hour session.
 - `--insecure-dev-disable-auth` is a single env-var kill switch.
 - Client cache deletion is destructive (`--cache` directory removed unless `--keep-cache`).

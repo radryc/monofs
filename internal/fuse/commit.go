@@ -43,6 +43,7 @@ type CommitOptions struct {
 	AuthorName              string
 	AuthorEmail             string
 	RequestedBranchStrategy string
+	PathPrefix              string
 }
 
 // NewCommitManager creates a new commit manager
@@ -123,7 +124,20 @@ func (cm *CommitManager) CommitChanges(ctx context.Context, opts CommitOptions) 
 	if err != nil {
 		return nil, fmt.Errorf("list staged entries: %w", err)
 	}
+	scope := strings.Trim(strings.TrimSpace(opts.PathPrefix), "/")
+	if scope != "" {
+		filtered := stagedEntries[:0]
+		for _, entry := range stagedEntries {
+			if requestedPathMatchesChange(scope, entry.Path) {
+				filtered = append(filtered, entry)
+			}
+		}
+		stagedEntries = filtered
+	}
 	if len(stagedEntries) == 0 {
+		if scope != "" {
+			return nil, fmt.Errorf("no staged source changes in %s; run keg add first", scope)
+		}
 		return nil, fmt.Errorf("no staged source changes; run monofs-session add or monofs-session rm first")
 	}
 
@@ -142,7 +156,13 @@ func (cm *CommitManager) CommitChanges(ctx context.Context, opts CommitOptions) 
 		_ = cm.sessionMgr.DeleteLocalVirtualCommit(localCommit.ID)
 		return nil, err
 	}
-	if err := cm.sessionMgr.ClearStagedEntries(); err != nil {
+	if scope != "" {
+		for _, entry := range stagedEntries {
+			if err := cm.sessionMgr.DeleteStagedEntry(entry.Path); err != nil {
+				return nil, fmt.Errorf("clear staged entry %s: %w", entry.Path, err)
+			}
+		}
+	} else if err := cm.sessionMgr.ClearStagedEntries(); err != nil {
 		return nil, fmt.Errorf("clear staged entries: %w", err)
 	}
 

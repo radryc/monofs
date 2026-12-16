@@ -10,11 +10,13 @@ import (
 	"fmt"
 	"sort"
 	"time"
+
+	"github.com/radryc/monofs/internal/pqcrypto"
 )
 
 // Encryption describes the backup encryption.
 type Encryption struct {
-	Algorithm string `json:"algorithm"` // age|kms
+	Algorithm string `json:"algorithm"` // pq-mlkem|age|kms
 	KeyID     string `json:"keyId,omitempty"`
 }
 
@@ -68,8 +70,9 @@ type Manifest struct {
 	Units        []UnitSnapshot `json:"units"`
 	Encryption   Encryption     `json:"encryption"`
 	Retention    Retention      `json:"retention"`
-	PreviousID   string         `json:"previousId,omitempty"`
-	PreviousHash string         `json:"previousHash,omitempty"`
+	PreviousID   string                    `json:"previousId,omitempty"`
+	PreviousHash string                    `json:"previousHash,omitempty"`
+	Signature    *pqcrypto.HybridSignature `json:"signature,omitempty"`
 }
 
 // Validate checks a manifest.

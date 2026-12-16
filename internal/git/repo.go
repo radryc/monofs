@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,22 +15,35 @@ import (
 	"github.com/go-git/go-git/v6/plumbing"
 	"github.com/go-git/go-git/v6/plumbing/object"
 	"github.com/go-git/go-git/v6/storage/memory"
+
+	"github.com/radryc/monofs/internal/sourceguard"
 )
 
 // RepoManager handles Git repository operations.
 type RepoManager struct {
-	cacheDir string
+	cacheDir     string
+	allowedHosts []string
+	httpClient   *http.Client
 }
 
 // NewRepoManager creates a new repository manager.
-func NewRepoManager(cacheDir string) (*RepoManager, error) {
+func NewRepoManager(cacheDir string, opts ...RepoManagerOption) (*RepoManager, error) {
 	if err := os.MkdirAll(cacheDir, 0755); err != nil {
 		return nil, fmt.Errorf("failed to create cache dir: %w", err)
 	}
-
-	return &RepoManager{
-		cacheDir: cacheDir,
-	}, nil
+	rm := &RepoManager{
+		cacheDir:     cacheDir,
+		allowedHosts: sourceguard.ListFromEnv("MONOFS_GIT_SOURCE_ALLOWLIST", "MONOFS_GIT_ALLOWED_HOSTS", "MONOFS_GIT_ALLOWLIST"),
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(rm)
+		}
+	}
+	if rm.httpClient == nil {
+		rm.httpClient = sourceguard.NewSafeHTTPClient(rm.allowedHosts)
+	}
+	return rm, nil
 }
 
 // OpenOnly opens an existing repository without cloning.
@@ -52,6 +66,9 @@ func (rm *RepoManager) RemoteHead(ctx context.Context, repoURL, branch string) (
 	if strings.TrimSpace(repoURL) == "" {
 		return "", fmt.Errorf("repository URL is required")
 	}
+	if err := rm.validateRemoteSource(ctx, repoURL); err != nil {
+		return "", err
+	}
 	if branch == "" {
 		branch = "main"
 	}
@@ -59,7 +76,7 @@ func (rm *RepoManager) RemoteHead(ctx context.Context, repoURL, branch string) (
 		Name: "origin",
 		URLs: []string{repoURL},
 	})
-	refs, err := remote.ListContext(ctx, &git.ListOptions{ClientOptions: AuthForRepo(repoURL)})
+	refs, err := remote.ListContext(ctx, &git.ListOptions{ClientOptions: rm.clientOptions(repoURL)})
 	if err != nil {
 		return "", fmt.Errorf("list remote %s: %w", repoURL, err)
 	}
@@ -85,6 +102,9 @@ func (rm *RepoManager) CloneOrOpen(ctx context.Context, repoURL, repoID, branch 
 // including the default branch), and when that fails the name is tried as a
 // tag. A name that matches both a branch and a tag resolves as the branch.
 func (rm *RepoManager) CloneOrOpenRef(ctx context.Context, repoURL, repoID, ref string, fetchTags bool) (*git.Repository, error) {
+	if err := rm.validateRemoteSource(ctx, repoURL); err != nil {
+		return nil, err
+	}
 	repoPath := filepath.Join(rm.cacheDir, repoID)
 
 	// Try to open existing repo
@@ -92,7 +112,7 @@ func (rm *RepoManager) CloneOrOpenRef(ctx context.Context, repoURL, repoID, ref 
 	if err == nil {
 		// Refresh objects; when a tag/SHA was requested, fetch tags so the
 		// ref can be resolved if it wasn't present before.
-		fetchOpts := &git.FetchOptions{Depth: 1, ClientOptions: AuthForRepo(repoURL)}
+		fetchOpts := &git.FetchOptions{Depth: 1, ClientOptions: rm.clientOptions(repoURL)}
 		if fetchTags {
 			fetchOpts.Tags = git.AllTags
 		}
@@ -129,7 +149,7 @@ func (rm *RepoManager) CloneOrOpenRef(ctx context.Context, repoURL, repoID, ref 
 func (rm *RepoManager) cloneBranchRef(ctx context.Context, repoPath, repoURL, branch string) (*git.Repository, error) {
 	repo, err := git.PlainCloneContext(ctx, repoPath, &git.CloneOptions{
 		URL:               repoURL,
-		ClientOptions:     AuthForRepo(repoURL),
+		ClientOptions:     rm.clientOptions(repoURL),
 		ReferenceName:     plumbing.NewBranchReferenceName(branch),
 		SingleBranch:      true,
 		Depth:             1,
@@ -147,7 +167,7 @@ func (rm *RepoManager) cloneBranchRef(ctx context.Context, repoPath, repoURL, br
 func (rm *RepoManager) cloneTagRef(ctx context.Context, repoPath, repoURL, tag string) (*git.Repository, error) {
 	repo, err := git.PlainCloneContext(ctx, repoPath, &git.CloneOptions{
 		URL:               repoURL,
-		ClientOptions:     AuthForRepo(repoURL),
+		ClientOptions:     rm.clientOptions(repoURL),
 		ReferenceName:     plumbing.NewTagReferenceName(tag),
 		SingleBranch:      true,
 		Depth:             1,
@@ -165,13 +185,16 @@ func (rm *RepoManager) cloneTagRef(ctx context.Context, repoPath, repoURL, tag s
 // existing repo and refreshes it with full history, for read-side operations
 // like upstream log, tag listing, and blame that need the complete commit graph.
 func (rm *RepoManager) CloneOrOpenHistory(ctx context.Context, repoURL, repoID, ref string) (*git.Repository, error) {
+	if err := rm.validateRemoteSource(ctx, repoURL); err != nil {
+		return nil, err
+	}
 	repoPath := filepath.Join(rm.cacheDir, repoID)
 
 	if repo, err := git.PlainOpen(repoPath); err == nil {
 		_ = repo.FetchContext(ctx, &git.FetchOptions{
 			Depth:         0,
 			Tags:          git.AllTags,
-			ClientOptions: AuthForRepo(repoURL),
+			ClientOptions: rm.clientOptions(repoURL),
 		})
 		return repo, nil
 	}
@@ -191,7 +214,7 @@ func (rm *RepoManager) CloneOrOpenHistory(ctx context.Context, repoURL, repoID, 
 
 	repo, err := git.PlainCloneContext(ctx, repoPath, &git.CloneOptions{
 		URL:               repoURL,
-		ClientOptions:     AuthForRepo(repoURL),
+		ClientOptions:     rm.clientOptions(repoURL),
 		ReferenceName:     referenceName,
 		SingleBranch:      referenceName != plumbing.HEAD && ClassifyRef(ref) != RefSHA,
 		Depth:             0, // full history
@@ -210,7 +233,7 @@ func (rm *RepoManager) CloneOrOpenHistory(ctx context.Context, repoURL, repoID, 
 func (rm *RepoManager) cloneSHARef(ctx context.Context, repoPath, repoURL, sha string) (*git.Repository, error) {
 	repo, err := git.PlainCloneContext(ctx, repoPath, &git.CloneOptions{
 		URL:               repoURL,
-		ClientOptions:     AuthForRepo(repoURL),
+		ClientOptions:     rm.clientOptions(repoURL),
 		SingleBranch:      false,
 		Depth:             0, // full history so arbitrary SHAs are reachable
 		Tags:              git.AllTags,
@@ -228,6 +251,9 @@ func (rm *RepoManager) cloneSHARef(ctx context.Context, repoPath, repoURL, sha s
 
 // GetDefaultBranch detects the default branch of a remote repository.
 func (rm *RepoManager) GetDefaultBranch(ctx context.Context, repoURL string) (string, error) {
+	if err := rm.validateRemoteSource(ctx, repoURL); err != nil {
+		return "", err
+	}
 	// Create a remote to query the repository
 	rem := git.NewRemote(nil, &config.RemoteConfig{
 		Name: "origin",
@@ -235,7 +261,7 @@ func (rm *RepoManager) GetDefaultBranch(ctx context.Context, repoURL string) (st
 	})
 
 	// List references to find HEAD
-	refs, err := rem.ListContext(ctx, &git.ListOptions{ClientOptions: AuthForRepo(repoURL)})
+	refs, err := rem.ListContext(ctx, &git.ListOptions{ClientOptions: rm.clientOptions(repoURL)})
 	if err != nil {
 		return "", fmt.Errorf("failed to list remote refs: %w", err)
 	}
@@ -405,6 +431,9 @@ func (rm *RepoManager) CleanupRepo(repoID string) error {
 
 // OpenOrClone tries to open an existing repo or clones it if not present.
 func (rm *RepoManager) OpenOrClone(repoURL, branch string) (*git.Repository, error) {
+	if err := rm.validateRemoteSource(context.Background(), repoURL); err != nil {
+		return nil, err
+	}
 	// Generate cache path from URL
 	repoID := filepath.Base(repoURL)
 	repoPath := filepath.Join(rm.cacheDir, repoID)
@@ -422,6 +451,7 @@ func (rm *RepoManager) OpenOrClone(repoURL, branch string) (*git.Repository, err
 
 	repo, err = git.PlainClone(repoPath, &git.CloneOptions{
 		URL:           repoURL,
+		ClientOptions: rm.clientOptions(repoURL),
 		ReferenceName: plumbing.NewBranchReferenceName(branch),
 		SingleBranch:  true,
 		Depth:         1,

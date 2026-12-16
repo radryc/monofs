@@ -91,6 +91,13 @@ func (r *Router) accessAdmin(id authz.Identity) bool {
 	if id.Subject == "break-glass-admin" || id.ClientID == "break-glass-admin" || r.isBreakGlassAdmin(id) {
 		return true
 	}
+	if r != nil {
+		for _, group := range r.config.AdminGroups {
+			if id.HasGroup(group) {
+				return true
+			}
+		}
+	}
 	p := r.policyInstance()
 	return p != nil && p.IsAdmin(id)
 }
@@ -100,7 +107,10 @@ func (r *Router) accessAdmin(id authz.Identity) bool {
 func (r *Router) canReadDisplayPath(id authz.Identity, displayPath string) bool {
 	st := r.accessPolicySnapshot()
 	if st == nil {
-		return true
+		if r == nil || !r.config.OIDCEnabled {
+			return true
+		}
+		return r.accessAdmin(id)
 	}
 	if r.accessAdmin(id) {
 		return true
@@ -122,7 +132,10 @@ func (r *Router) canReadDisplayPath(id authz.Identity, displayPath string) bool 
 func (r *Router) canSeePartition(id authz.Identity, partition string) bool {
 	st := r.accessPolicySnapshot()
 	if st == nil {
-		return true
+		if r == nil || !r.config.OIDCEnabled {
+			return true
+		}
+		return r.accessAdmin(id)
 	}
 	if r.accessAdmin(id) {
 		return true

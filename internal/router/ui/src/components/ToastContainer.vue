@@ -28,7 +28,7 @@ const colors = {
       >
         <component :is="icons[toast.type]" class="w-4 h-4 mt-0.5 shrink-0" />
         <span class="flex-1">{{ toast.message }}</span>
-        <button @click="store.removeToast(toast.id)" class="shrink-0 opacity-60 hover:opacity-100">
+        <button @click="store.removeToast(toast.id)" aria-label="Dismiss notification" title="Dismiss notification" class="shrink-0 opacity-60 hover:opacity-100">
           <X class="w-3.5 h-3.5" />
         </button>
       </div>

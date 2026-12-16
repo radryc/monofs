@@ -40,11 +40,13 @@ func ApplyTLS(base *tls.Config, policy TLSPolicy) (*tls.Config, error) {
 		out.CurvePreferences = []tls.CurveID{
 			tls.X25519MLKEM768,
 			tls.SecP256r1MLKEM768,
+			tls.SecP384r1MLKEM1024,
 		}
 	case TLSPQPreferred, 0:
 		out.CurvePreferences = []tls.CurveID{
 			tls.X25519MLKEM768,
 			tls.SecP256r1MLKEM768,
+			tls.SecP384r1MLKEM1024,
 			tls.X25519,
 			tls.CurveP256,
 		}

@@ -70,6 +70,18 @@ func mapGuardianLogicalPath(logicalPath string) (guardianPhysicalPath, error) {
 			RelativePath: relativePath,
 			StorageID:    sharding.GenerateStorageID(displayPath),
 		}, nil
+	case "atlas":
+		if len(parts) < 2 || strings.TrimSpace(parts[1]) == "" {
+			return guardianPhysicalPath{}, fmt.Errorf("atlas logical_path %q is missing version", logicalPath)
+		}
+		displayPath := "atlas"
+		relativePath := cleanGuardianRelativePath(strings.Join(parts[1:], "/"))
+		return guardianPhysicalPath{
+			LogicalPath:  cleaned,
+			DisplayPath:  displayPath,
+			RelativePath: relativePath,
+			StorageID:    sharding.GenerateStorageID(displayPath),
+		}, nil
 	case ".queues", ".archive", ".scans", ".pipelines", ".workers", ".registry", ".access", ".display", ".runbooks", ".runs", ".supplychain":
 		displayPath := "guardian-system"
 		relativePath := cleanGuardianRelativePath(trimmed)
@@ -102,6 +114,12 @@ func guardianLogicalPathFromPhysical(displayPath, relativePath string) (string, 
 			return "", fmt.Errorf("invalid display_path %q", displayPath)
 		}
 		base := "/doctor/" + version
+		if relativePath == "" {
+			return base, nil
+		}
+		return base + "/" + relativePath, nil
+	case displayPath == "atlas":
+		base := "/atlas"
 		if relativePath == "" {
 			return base, nil
 		}

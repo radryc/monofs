@@ -42,6 +42,7 @@ const (
 	MonoFSRouter_UpsertGuardianPathsStream_FullMethodName   = "/monofs.MonoFSRouter/UpsertGuardianPathsStream"
 	MonoFSRouter_DeleteGuardianPaths_FullMethodName         = "/monofs.MonoFSRouter/DeleteGuardianPaths"
 	MonoFSRouter_ListGuardianVersions_FullMethodName        = "/monofs.MonoFSRouter/ListGuardianVersions"
+	MonoFSRouter_ListGuardianPaths_FullMethodName           = "/monofs.MonoFSRouter/ListGuardianPaths"
 	MonoFSRouter_GetGuardianVersion_FullMethodName          = "/monofs.MonoFSRouter/GetGuardianVersion"
 	MonoFSRouter_ReadGuardianPath_FullMethodName            = "/monofs.MonoFSRouter/ReadGuardianPath"
 	MonoFSRouter_SubscribeGuardianChanges_FullMethodName    = "/monofs.MonoFSRouter/SubscribeGuardianChanges"
@@ -123,6 +124,9 @@ type MonoFSRouterClient interface {
 	UpsertGuardianPathsStream(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[GuardianPathWriteChunk, UpsertGuardianPathsResponse], error)
 	DeleteGuardianPaths(ctx context.Context, in *DeleteGuardianPathsRequest, opts ...grpc.CallOption) (*DeleteGuardianPathsResponse, error)
 	ListGuardianVersions(ctx context.Context, in *ListGuardianVersionsRequest, opts ...grpc.CallOption) (*ListGuardianVersionsResponse, error)
+	// ListGuardianPaths returns the current non-tombstone version for every
+	// managed logical path under a prefix (used by Atlas /atlas/v1 state).
+	ListGuardianPaths(ctx context.Context, in *ListGuardianPathsRequest, opts ...grpc.CallOption) (*ListGuardianPathsResponse, error)
 	GetGuardianVersion(ctx context.Context, in *GetGuardianVersionRequest, opts ...grpc.CallOption) (*GetGuardianVersionResponse, error)
 	// ReadGuardianPath returns a consistent content+version pair. It verifies
 	// the content hash against the authoritative version record.
@@ -421,6 +425,16 @@ func (c *monoFSRouterClient) ListGuardianVersions(ctx context.Context, in *ListG
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListGuardianVersionsResponse)
 	err := c.cc.Invoke(ctx, MonoFSRouter_ListGuardianVersions_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *monoFSRouterClient) ListGuardianPaths(ctx context.Context, in *ListGuardianPathsRequest, opts ...grpc.CallOption) (*ListGuardianPathsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListGuardianPathsResponse)
+	err := c.cc.Invoke(ctx, MonoFSRouter_ListGuardianPaths_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -908,6 +922,9 @@ type MonoFSRouterServer interface {
 	UpsertGuardianPathsStream(grpc.ClientStreamingServer[GuardianPathWriteChunk, UpsertGuardianPathsResponse]) error
 	DeleteGuardianPaths(context.Context, *DeleteGuardianPathsRequest) (*DeleteGuardianPathsResponse, error)
 	ListGuardianVersions(context.Context, *ListGuardianVersionsRequest) (*ListGuardianVersionsResponse, error)
+	// ListGuardianPaths returns the current non-tombstone version for every
+	// managed logical path under a prefix (used by Atlas /atlas/v1 state).
+	ListGuardianPaths(context.Context, *ListGuardianPathsRequest) (*ListGuardianPathsResponse, error)
 	GetGuardianVersion(context.Context, *GetGuardianVersionRequest) (*GetGuardianVersionResponse, error)
 	// ReadGuardianPath returns a consistent content+version pair. It verifies
 	// the content hash against the authoritative version record.
@@ -1038,6 +1055,9 @@ func (UnimplementedMonoFSRouterServer) DeleteGuardianPaths(context.Context, *Del
 }
 func (UnimplementedMonoFSRouterServer) ListGuardianVersions(context.Context, *ListGuardianVersionsRequest) (*ListGuardianVersionsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListGuardianVersions not implemented")
+}
+func (UnimplementedMonoFSRouterServer) ListGuardianPaths(context.Context, *ListGuardianPathsRequest) (*ListGuardianPathsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListGuardianPaths not implemented")
 }
 func (UnimplementedMonoFSRouterServer) GetGuardianVersion(context.Context, *GetGuardianVersionRequest) (*GetGuardianVersionResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetGuardianVersion not implemented")
@@ -1557,6 +1577,24 @@ func _MonoFSRouter_ListGuardianVersions_Handler(srv interface{}, ctx context.Con
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(MonoFSRouterServer).ListGuardianVersions(ctx, req.(*ListGuardianVersionsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MonoFSRouter_ListGuardianPaths_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListGuardianPathsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MonoFSRouterServer).ListGuardianPaths(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MonoFSRouter_ListGuardianPaths_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MonoFSRouterServer).ListGuardianPaths(ctx, req.(*ListGuardianPathsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -2196,6 +2234,10 @@ var MonoFSRouter_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListGuardianVersions",
 			Handler:    _MonoFSRouter_ListGuardianVersions_Handler,
+		},
+		{
+			MethodName: "ListGuardianPaths",
+			Handler:    _MonoFSRouter_ListGuardianPaths_Handler,
 		},
 		{
 			MethodName: "GetGuardianVersion",

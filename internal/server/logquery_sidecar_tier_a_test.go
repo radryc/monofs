@@ -355,10 +355,18 @@ func TestSidecarDuckDBSQLTierA(t *testing.T) {
 	}
 
 	local := &doctorStreamBackendStub{}
+	// SQL overload/deadline must fast-fail instead of falling back to a local
+	// DuckDB engine and amplifying saturation.
 	client = &fakeMonoFSClient{duckErr: status.Error(codes.ResourceExhausted, "busy")}
 	backend = newSidecarForTest(local, client, true, false)
+	if _, err := backend.QueryDuckDBSQL(ctx, "logs", "select 1", time.Time{}, time.Time{}, 0, logengine.QueryScope{}); status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("resource exhausted error = %v, want ResourceExhausted without fallback", err)
+	}
+	// A genuinely unavailable sidecar still falls back when configured.
+	client = &fakeMonoFSClient{duckErr: status.Error(codes.Unavailable, "restarting")}
+	backend = newSidecarForTest(local, client, true, false)
 	if _, err := backend.QueryDuckDBSQL(ctx, "logs", "select 1", time.Time{}, time.Time{}, 0, logengine.QueryScope{}); err != nil {
-		t.Fatalf("fallback: %v", err)
+		t.Fatalf("unavailable fallback: %v", err)
 	}
 	backend = newSidecarForTest(local, client, false, false)
 	if _, err := backend.QueryDuckDBSQL(ctx, "logs", "select 1", time.Time{}, time.Time{}, 0, logengine.QueryScope{}); err == nil {

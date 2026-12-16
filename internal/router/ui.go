@@ -27,6 +27,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	pb "github.com/radryc/monofs/api/proto"
 	"github.com/radryc/monofs/internal/sharding"
+	"github.com/radryc/monofs/internal/sourceguard"
 	"github.com/radryc/monofs/internal/storage"
 	"github.com/radryc/monofs/internal/storage/blob"
 	"github.com/radryc/monofs/pkg/authz"
@@ -99,14 +100,15 @@ func (r *Router) injectGuardianPartitionFromSource(ctx context.Context, source, 
 	defer backend.Cleanup()
 
 	config := map[string]string{
-		"branch":       ref,
-		"display_path": "guardian/" + partitionName,
+		"branch":               ref,
+		"display_path":         "guardian/" + partitionName,
+		"git_source_allowlist": strings.Join(r.gitSourceAllowlist(), ","),
 	}
 	if err := backend.Validate(ctx, source, config); err != nil {
-		return fmt.Errorf("validate guardian source: %w", err)
+		return fmt.Errorf("validate guardian source: %s", sourceguard.SanitizeGitError(err))
 	}
 	if err := backend.Initialize(ctx, source, config); err != nil {
-		return fmt.Errorf("initialize guardian source: %w", err)
+		return fmt.Errorf("initialize guardian source: %s", sourceguard.SanitizeGitError(err))
 	}
 
 	files := make([]*pb.InjectGuardianFile, 0, 64)
@@ -196,6 +198,55 @@ func (r *Router) apiRoutes() map[string]http.HandlerFunc {
 	}
 }
 
+// protectAPIRoute enforces administrator authorization on MonoFS control-plane
+// endpoints when OIDC authentication is configured. Ingestion stays usable for
+// non-admin users only when an access policy is loaded (the handler still
+// enforces per-repository grants).
+func (r *Router) protectAPIRoute(pattern string, handler http.HandlerFunc) http.HandlerFunc {
+	if !r.config.OIDCEnabled || !isAdminOnlyAPIPath(pattern) {
+		return handler
+	}
+	return func(w http.ResponseWriter, req *http.Request) {
+		id, _ := authz.IdentityFromContext(req.Context())
+		if pattern == "/api/ingest" || pattern == "/api/ingest/file" {
+			if r.accessAdmin(id) || r.policyInstance() != nil {
+				handler(w, req)
+				return
+			}
+		} else if r.accessAdmin(id) {
+			handler(w, req)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"success": false,
+			"message": "administrator role is required",
+		})
+	}
+}
+
+func isAdminOnlyAPIPath(pattern string) bool {
+	switch pattern {
+	case "/api/ingest",
+		"/api/ingest/file",
+		"/api/repositories/refresh",
+		"/api/workers/auto-refresh",
+		"/api/rebalance",
+		"/api/confirm-fetcher-key",
+		"/api/whitelist",
+		"/api/whitelist/toggle",
+		"/api/pprof/collect",
+		"/api/search/rebuild",
+		"/api/guardian/inject",
+		"/api/access/enforce/toggle",
+		"/api/fs/ls":
+		return true
+	default:
+		return false
+	}
+}
+
 // ServeHTTP returns an HTTP handler for the web UI.
 func (r *Router) ServeHTTP() http.Handler {
 	mux := http.NewServeMux()
@@ -203,7 +254,7 @@ func (r *Router) ServeHTTP() http.Handler {
 	// API routes are declared in apiRoutes so tests can verify that every
 	// registered endpoint stays reachable.
 	for pattern, handler := range r.apiRoutes() {
-		mux.HandleFunc(pattern, handler)
+		mux.HandleFunc(pattern, r.protectAPIRoute(pattern, handler))
 	}
 
 	// Prometheus metrics
@@ -268,6 +319,19 @@ func (r *Router) handleSPA(dist fs.FS) http.HandlerFunc {
 			http.FileServer(http.FS(dist)).ServeHTTP(w, req)
 			return
 		}
+		// Never let the SPA fallback swallow unknown API routes: clients such as
+		// the e2e API contract tests expect a JSON 404 rather than HTML.
+		trimmed := strings.TrimPrefix(req.URL.Path, "/")
+		if trimmed == "api" || strings.HasPrefix(trimmed, "api/") || trimmed == "v1" || strings.HasPrefix(trimmed, "v1/") {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"success": false,
+				"error":   "not found",
+				"message": "api route not found",
+			})
+			return
+		}
 		// SPA fallback — serve index.html
 		index, err := dist.Open("index.html")
 		if err != nil {
@@ -287,6 +351,7 @@ func (r *Router) handleIngest(w http.ResponseWriter, req *http.Request) {
 	}
 
 	// Enforce ingestion whitelist
+	r.refreshWhitelistIfStale(req.Context())
 	if r.whitelist.Enabled() {
 		clientID := req.FormValue("client_id")
 		if clientID == "" {
@@ -338,17 +403,26 @@ func (r *Router) handleIngest(w http.ResponseWriter, req *http.Request) {
 			})
 			return
 		}
-		source = normalizeLocalSource(source)
-		info, err := os.Stat(source)
-		if err != nil || !info.IsDir() {
+		canonical, err := r.validateLocalIngestSource(source)
+		if err != nil {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadRequest)
 			json.NewEncoder(w).Encode(map[string]interface{}{
 				"success": false,
-				"message": fmt.Sprintf("path %q is not a directory on the router host; use folder upload for files on your machine", source),
+				"message": err.Error(),
 			})
 			return
 		}
+		if err := r.authorizeLocalPathIngest(req.Context()); err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"success": false,
+				"message": err.Error(),
+			})
+			return
+		}
+		source = canonical
 	}
 
 	// Guardian ingestion is not allowed through the UI — use the guardian API
@@ -360,6 +434,22 @@ func (r *Router) handleIngest(w http.ResponseWriter, req *http.Request) {
 			"message": "guardian ingestion must use the guardian API endpoint",
 		})
 		return
+	}
+
+	gitLocalPath := false
+	if ingestionType == "git" {
+		validated, isLocal, err := r.validateGitIngestSource(req.Context(), source)
+		if err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"success": false,
+				"message": err.Error(),
+			})
+			return
+		}
+		source = validated
+		gitLocalPath = isLocal
 	}
 
 	// Parse backend config from form (format: ingestion_config[key]=value)
@@ -403,6 +493,17 @@ func (r *Router) handleIngest(w http.ResponseWriter, req *http.Request) {
 		})
 		return
 	}
+	if gitLocalPath {
+		if err := r.authorizeLocalPathIngest(req.Context()); err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"success": false,
+				"message": err.Error(),
+			})
+			return
+		}
+	}
 
 	// Start ingestion asynchronously to avoid blocking HTTP request. The
 	// detached context is created before returning so the goroutine does not
@@ -436,6 +537,7 @@ func (r *Router) handleIngestFileUpload(w http.ResponseWriter, req *http.Request
 	}
 
 	// Enforce the ingestion whitelist before touching the upload.
+	r.refreshWhitelistIfStale(req.Context())
 	if r.whitelist.Enabled() {
 		clientID := req.FormValue("client_id")
 		if clientID == "" {
@@ -514,7 +616,8 @@ func (r *Router) handleIngestFileUpload(w http.ResponseWriter, req *http.Request
 		IngestionType: pb.IngestionType_INGESTION_FILE,
 		FetchType:     pb.SourceType_SOURCE_TYPE_BLOB,
 		IngestionConfig: map[string]string{
-			"source_id": sourceID,
+			"source_id":            sourceID,
+			managedUploadConfigKey: "1",
 		},
 	}
 	if err := r.authorizeIngest(req.Context(), ingestReq, sourceID); err != nil {
@@ -525,7 +628,7 @@ func (r *Router) handleIngestFileUpload(w http.ResponseWriter, req *http.Request
 		return
 	}
 
-	tempDir, err := os.MkdirTemp("/tmp", "monofs-upload-")
+	tempDir, err := os.MkdirTemp("", "monofs-upload-")
 	if err != nil {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusInternalServerError)

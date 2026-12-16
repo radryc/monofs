@@ -169,7 +169,7 @@ func TestTierAKVSWithClient(t *testing.T) {
 	_, backend, cleanup := newTierAKVSRouter(t, working)
 	defer cleanup()
 
-	if err := backend.withClient(context.Background(), func(client kvsv1.KVStoreClient) error {
+	if err := backend.withClient(context.Background(), func(_ context.Context, client kvsv1.KVStoreClient) error {
 		_, err := client.ReadFile(context.Background(), &kvsv1.ReadFileRequest{LogicalPath: "/missing"})
 		return err
 	}); status.Code(err) != codes.NotFound {
@@ -179,7 +179,7 @@ func TestTierAKVSWithClient(t *testing.T) {
 	// No candidates.
 	emptyStore, _ := guardian.NewStore("")
 	empty := newKVSGuardianVersionBackend(NewRouter(DefaultRouterConfig(), nil), emptyStore)
-	if err := empty.withClient(context.Background(), func(kvsv1.KVStoreClient) error { return nil }); err == nil {
+	if err := empty.withClient(context.Background(), func(context.Context, kvsv1.KVStoreClient) error { return nil }); err == nil {
 		t.Fatal("expected no candidates error")
 	}
 
@@ -193,7 +193,7 @@ func TestTierAKVSWithClient(t *testing.T) {
 	r2.mu.Lock()
 	r2.nodes["node-b"].kvsStatus.Role = "follower"
 	r2.mu.Unlock()
-	if err := backend2.withClient(context.Background(), func(client kvsv1.KVStoreClient) error {
+	if err := backend2.withClient(context.Background(), func(_ context.Context, client kvsv1.KVStoreClient) error {
 		_, err := client.UpsertFiles(context.Background(), &kvsv1.UpsertFilesRequest{})
 		return err
 	}); err != nil {

@@ -60,8 +60,11 @@ Key flags (`cmd/monofs-logquery/main.go`):
 | `--duckdb-max-conns` | `2` | Maximum DuckDB connections (`database/sql` pool). |
 | `--duckdb-max-concurrent-queries` | `1` | Maximum concurrently executing DuckDB queries. |
 | `--max-metric-series` | `200000` | Maximum distinct metric series merged by a series scan. |
-| `--isolate-sql-queries` | `false` | Run SQL-console queries in a short-lived child process instead of the shared pool. |
+| `--isolate-sql-queries` | `false` | Run SQL-console queries in isolated pre-warmed child worker processes instead of the shared query engine. |
 | `--isolate-sql-timeout` | `2m` | Timeout for an isolated SQL query. |
+| `--isolated-sql-workers` | `2` | Number of pre-warmed isolated SQL worker processes. |
+| `--isolated-sql-queue-size` | `8` | Maximum queued SQL requests beyond active workers (fast-fails with `ResourceExhausted` when exceeded). |
+| `--isolated-sql-queue-timeout` | `2s` | Maximum wait for a worker slot before fast-failing with `ResourceExhausted`. |
 | `--self-test` | `false` | Open DuckDB, run a validation query, and exit (container healthcheck / post-deploy). |
 | `--sql` | - | Run an ad-hoc DuckDB SQL query and exit. |
 | `--fallback` | `true` | Fall back to the native scanner when DuckDB cannot run a query; SQL/schema errors still return. |
@@ -84,7 +87,11 @@ is suitable for a container `HEALTHCHECK` or a post-deploy job.
   scan.
 - `memory_limit`, `threads`, `temp_directory`, `max_temp_directory_size` and
   `preserve_insertion_order=false` are set once at startup.
-- Queries are bounded by `MaxOpenConns` and `MaxConcurrentQueries`.
+- Queries are bounded by `MaxOpenConns` and `MaxConcurrentQueries`. With
+  `--isolate-sql-queries=true`, a bounded pool of pre-warmed worker processes
+  owns DuckDB; each worker handles requests serially, reuses its warm engine,
+  and the pool rejects overload with `ResourceExhausted` (`429` via Doctor)
+  after `--isolated-sql-queue-size`/`--isolated-sql-queue-timeout`.
 - The native scanner remains the fallback for transport or resource failures.
   SQL/schema errors are returned instead of silently falling back.
 - Restricted partition scopes are applied both by manifest pruning and by a

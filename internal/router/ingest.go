@@ -17,6 +17,7 @@ import (
 
 	pb "github.com/radryc/monofs/api/proto"
 	"github.com/radryc/monofs/internal/sharding"
+	"github.com/radryc/monofs/internal/sourceguard"
 	"github.com/radryc/monofs/internal/storage"
 	"github.com/radryc/monofs/internal/telemetry"
 	"github.com/radryc/monofs/pkg/grpcx"
@@ -172,6 +173,7 @@ func reservedManagedDisplayPathConflict(displayPath string, ingestionType pb.Ing
 func (r *Router) IngestRepository(req *pb.IngestRequest, stream pb.MonoFSRouter_IngestRepositoryServer) error {
 	routerIngestRepositoriesTotal.Inc()
 	// Enforce ingestion whitelist
+	r.refreshWhitelistIfStale(stream.Context())
 	if r.whitelist.Enabled() {
 		clientID := extractClientID(stream.Context())
 		if !r.whitelist.IsAllowed(clientID) {
@@ -245,6 +247,30 @@ func (r *Router) IngestRepository(req *pb.IngestRequest, stream pb.MonoFSRouter_
 		return err
 	}
 
+	sourceURL := req.Source
+	if ingestionType == storage.IngestionTypeFile {
+		normalized := normalizeLocalSource(sourceURL)
+		managedUpload := req.IngestionConfig != nil && req.IngestionConfig[managedUploadConfigKey] == "1"
+		if managedUpload {
+			canonical, err := sourceguard.ValidateManagedUploadDir(normalized)
+			if err != nil {
+				return err
+			}
+			sourceURL = canonical
+		} else if sourceguard.LooksLikeLocalPath(req.Source) || strings.HasPrefix(strings.TrimSpace(req.Source), "file://") {
+			canonical, err := r.validateLocalIngestSource(req.Source)
+			if err != nil {
+				return err
+			}
+			if err := r.authorizeLocalPathIngest(stream.Context()); err != nil {
+				return err
+			}
+			sourceURL = canonical
+		} else {
+			sourceURL = normalized
+		}
+	}
+
 	// Step 2: Generate internal storage ID (SHA-256 hash)
 	storageID := sharding.GenerateStorageID(displayPath)
 
@@ -253,10 +279,6 @@ func (r *Router) IngestRepository(req *pb.IngestRequest, stream pb.MonoFSRouter_
 
 	// Handle ref with type-specific defaults and validation
 	ref := req.Ref
-	sourceURL := req.Source
-	if ingestionType == storage.IngestionTypeFile {
-		sourceURL = normalizeLocalSource(sourceURL)
-	}
 
 	switch req.IngestionType {
 	case pb.IngestionType_INGESTION_GIT:
@@ -275,6 +297,16 @@ func (r *Router) IngestRepository(req *pb.IngestRequest, stream pb.MonoFSRouter_
 		if err := validateGitRef(ref); err != nil {
 			return err
 		}
+		canonical, isLocal, err := r.validateGitIngestSource(stream.Context(), sourceURL)
+		if err != nil {
+			return err
+		}
+		if isLocal {
+			if err := r.authorizeLocalPathIngest(stream.Context()); err != nil {
+				return err
+			}
+			sourceURL = canonical
+		}
 	case pb.IngestionType_INGESTION_S3:
 		// S3: ref is optional and used as prefix
 	}
@@ -289,6 +321,9 @@ func (r *Router) IngestRepository(req *pb.IngestRequest, stream pb.MonoFSRouter_
 
 	// Register in-progress ingestion
 	r.mu.Lock()
+	if r.inProgressIngestions == nil {
+		r.inProgressIngestions = make(map[string]*inProgressIngestion)
+	}
 	r.inProgressIngestions[storageID] = &inProgressIngestion{
 		storageID: storageID,
 		repoID:    displayPath,
@@ -373,12 +408,22 @@ func (r *Router) IngestRepository(req *pb.IngestRequest, stream pb.MonoFSRouter_
 	}
 	config["branch"] = ref
 	config["repo_id"] = displayPath
+	if ingestionType == storage.IngestionTypeGit {
+		config["git_source_allowlist"] = strings.Join(r.gitSourceAllowlist(), ",")
+	}
+	if ingestionType == storage.IngestionTypeFile {
+		config["local_ingest_roots"] = strings.Join(r.localIngestRoots(), ",")
+		if req.IngestionConfig != nil && req.IngestionConfig[managedUploadConfigKey] == "1" {
+			config[managedUploadConfigKey] = "1"
+		}
+	}
 
 	// Validate source
 	sendProgress(pb.IngestProgress_CLONING, "Validating source...", 0, 0, "")
 	if err := backend.Validate(stream.Context(), sourceURL, config); err != nil {
-		sendProgress(pb.IngestProgress_FAILED, fmt.Sprintf("validation failed: %v", err), 0, 0, "")
-		return fmt.Errorf("validation failed: %w", err)
+		msg := sanitizeIngestBackendError(err, ingestionType)
+		sendProgress(pb.IngestProgress_FAILED, fmt.Sprintf("validation failed: %s", msg), 0, 0, "")
+		return fmt.Errorf("validation failed: %s", msg)
 	}
 
 	// Initialize backend with progress keepalives (prevents stream timeout during long operations)
@@ -407,8 +452,9 @@ func (r *Router) IngestRepository(req *pb.IngestRequest, stream pb.MonoFSRouter_
 			sendProgress(pb.IngestProgress_CLONING, fmt.Sprintf("Backend ready in %v", elapsed), 0, 0, "")
 			goto initComplete
 		case err := <-initErr:
-			sendProgress(pb.IngestProgress_FAILED, fmt.Sprintf("failed to initialize backend: %v", err), 0, 0, "")
-			return fmt.Errorf("failed to initialize backend: %w", err)
+			msg := sanitizeIngestBackendError(err, ingestionType)
+			sendProgress(pb.IngestProgress_FAILED, fmt.Sprintf("failed to initialize backend: %s", msg), 0, 0, "")
+			return fmt.Errorf("failed to initialize backend: %s", msg)
 		case <-ticker.C:
 			elapsed := time.Since(initStartTime).Round(time.Second)
 			sendProgress(pb.IngestProgress_CLONING, fmt.Sprintf("Initializing backend... (%v elapsed)", elapsed), 0, 0, "")

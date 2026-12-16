@@ -57,6 +57,36 @@ func TestWhitelistStoreEnableAndMembership(t *testing.T) {
 	}
 }
 
+func TestWhitelistStoreSnapshotReplaceRoundTrip(t *testing.T) {
+	store := newWhitelistStore()
+	store.Add("client-b", "second")
+	store.Add("client-a", "first")
+	store.SetEnabled(true)
+
+	state := store.snapshot()
+	if !state.Enabled || len(state.Clients) != 2 || state.Clients[0].ClientID != "client-a" {
+		t.Fatalf("snapshot = %+v", state)
+	}
+
+	restored := newWhitelistStore()
+	restored.replace(state)
+	if !restored.Enabled() || !restored.IsAllowed("client-a") || !restored.IsAllowed("client-b") || restored.IsAllowed("client-c") {
+		t.Fatalf("restored state mismatch: enabled=%v entries=%+v", restored.Enabled(), restored.List())
+	}
+
+	updated := restored.snapshot()
+	if !applyRemoveWhitelistClient(&updated, "client-a") {
+		t.Fatal("expected client-a to be removed")
+	}
+	if applyRemoveWhitelistClient(&updated, "client-a") {
+		t.Fatal("second remove should report no change")
+	}
+	restored.replace(updated)
+	if restored.IsAllowed("client-a") || !restored.IsAllowed("client-b") {
+		t.Fatalf("updated state mismatch: entries=%+v", restored.List())
+	}
+}
+
 func TestWhitelistRPCAddRemoveListStatus(t *testing.T) {
 	r := newWhitelistTestRouter()
 	ctx := context.Background()

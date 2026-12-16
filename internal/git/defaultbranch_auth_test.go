@@ -112,6 +112,8 @@ func TestGetDefaultBranchUsesAuthForPrivateRepos(t *testing.T) {
 
 	server := httptest.NewServer(gitHTTPBackendHandler(t, projectRoot, "x-access-token", "secret"))
 	defer server.Close()
+	// httptest listens on loopback; explicitly allow it for this test.
+	t.Setenv("MONOFS_GIT_SOURCE_ALLOWLIST", "127.0.0.1")
 	repoURL := server.URL + "/private.git"
 
 	manager, err := NewRepoManager(t.TempDir())

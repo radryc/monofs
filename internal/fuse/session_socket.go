@@ -187,6 +187,13 @@ type SessionRequest struct {
 	AuthorEmail             string   `json:"author_email,omitempty"`
 	RequestedBranchStrategy string   `json:"requested_branch_strategy,omitempty"`
 	SourcePushMode          string   `json:"source_push_mode,omitempty"` // squash or preserve (empty = router default)
+	PathPrefix              string   `json:"path_prefix,omitempty"`
+	Staged                  bool     `json:"staged,omitempty"`
+	AutoStage               bool     `json:"auto_stage,omitempty"`
+	Force                   bool     `json:"force,omitempty"`
+	ShelfName               string   `json:"shelf_name,omitempty"`
+	CommitID                string   `json:"commit_id,omitempty"`
+	Target                  string   `json:"target,omitempty"`
 }
 
 // SessionResponse is sent to CLI
@@ -222,6 +229,8 @@ type SessionResponse struct {
 	Content           []byte              `json:"content,omitempty"` // read payload (base64 in JSON)
 	Stat              *FileStat           `json:"stat,omitempty"`
 	Entries           []FileStat          `json:"entries,omitempty"`
+	OperationList     []KegOperationInfo  `json:"operation_list,omitempty"`
+	ShowData          *KegShowData        `json:"show_data,omitempty"`
 }
 
 // UpstreamLogInfo is one commit in an upstream branch's history.
@@ -325,6 +334,45 @@ type WorkspaceRef struct {
 	DisplayPath string `json:"display_path"`
 	Ref         string `json:"ref,omitempty"`
 	CommitHash  string `json:"commit_hash,omitempty"`
+	Source      string `json:"source,omitempty"`
+}
+
+// KegShowData describes one local commit in detail.
+type KegShowData struct {
+	ID            string              `json:"id"`
+	ParentID      string              `json:"parent_id,omitempty"`
+	Message       string              `json:"message"`
+	AuthorName    string              `json:"author_name,omitempty"`
+	AuthorEmail   string              `json:"author_email,omitempty"`
+	LogicalBranch string              `json:"logical_branch,omitempty"`
+	CreatedAt     string              `json:"created_at,omitempty"`
+	Pushed        bool                `json:"pushed,omitempty"`
+	Repositories  []KegShowRepository `json:"repositories,omitempty"`
+}
+
+// KegShowRepository groups operations for one repository in a shown commit.
+type KegShowRepository struct {
+	DisplayPath string             `json:"display_path"`
+	Branch      string             `json:"branch,omitempty"`
+	BaseCommit  string             `json:"base_commit,omitempty"`
+	Operations  []KegShowOperation `json:"operations,omitempty"`
+}
+
+// KegShowOperation is one file operation in a shown commit.
+type KegShowOperation struct {
+	Kind   string `json:"kind"`
+	Path   string `json:"path"`
+	Mode   uint32 `json:"mode,omitempty"`
+	Target string `json:"target,omitempty"`
+}
+
+// KegOperationInfo is a compact operation-log entry.
+type KegOperationInfo struct {
+	ID          string `json:"id"`
+	Kind        string `json:"kind"`
+	Description string `json:"description,omitempty"`
+	Timestamp   string `json:"timestamp,omitempty"`
+	Reversible  bool   `json:"reversible,omitempty"`
 }
 
 type sessionChangeScope int
@@ -516,16 +564,49 @@ func (h *SessionSocketHandler) resolveAction(name string) (sessionAction, bool) 
 // a single entry here plus its handler.
 func (h *SessionSocketHandler) buildActions() map[string]sessionAction {
 	return map[string]sessionAction{
-		"start":      func(*SessionRequest) SessionResponse { return h.handleStart() },
-		"add":        func(req *SessionRequest) SessionResponse { return h.handleAdd(req.Paths) },
-		"rm":         func(req *SessionRequest) SessionResponse { return h.handleRemove(req.Paths) },
-		"status":     func(req *SessionRequest) SessionResponse { return h.handleStatus(req.ShowBlobs) },
-		"branch":     func(req *SessionRequest) SessionResponse { return h.handleBranch(*req) },
-		"refs":       func(*SessionRequest) SessionResponse { return h.handleRefs() },
-		"log":        func(req *SessionRequest) SessionResponse { return h.handleLog(*req) },
-		"tags":       func(req *SessionRequest) SessionResponse { return h.handleUpstreamTags(*req) },
-		"blame":      func(req *SessionRequest) SessionResponse { return h.handleUpstreamBlame(*req) },
-		"commit":     func(req *SessionRequest) SessionResponse { return h.handleCommit(*req) },
+		"start": func(*SessionRequest) SessionResponse { return h.handleStart() },
+		"add": func(req *SessionRequest) SessionResponse {
+			return h.runKegOp("add", false, func() SessionResponse { return h.handleAdd(req.Paths) })
+		},
+		"rm": func(req *SessionRequest) SessionResponse {
+			return h.runKegOp("rm", false, func() SessionResponse { return h.handleRemove(req.Paths) })
+		},
+		"restore": func(req *SessionRequest) SessionResponse {
+			if req.Staged {
+				return h.runKegOp("unstage", false, func() SessionResponse { return h.handleKegUnstage(req.Paths) })
+			}
+			return h.runKegOp("restore", false, func() SessionResponse { return h.handleKegRestore(req.Paths) })
+		},
+		"unstage": func(req *SessionRequest) SessionResponse {
+			return h.runKegOp("unstage", false, func() SessionResponse { return h.handleKegUnstage(req.Paths) })
+		},
+		"mv": func(req *SessionRequest) SessionResponse {
+			return h.runKegOp("mv", false, func() SessionResponse { return h.handleKegMove(req.Path, req.Target) })
+		},
+		"amend": func(req *SessionRequest) SessionResponse {
+			return h.runKegOp("amend", true, func() SessionResponse { return h.handleKegAmend(*req) })
+		},
+		"oplog": func(*SessionRequest) SessionResponse { return h.handleKegOpLog() },
+		"undo":  func(*SessionRequest) SessionResponse { return h.handleKegUndo() },
+		"show":  func(req *SessionRequest) SessionResponse { return h.handleKegShow(req.CommitID) },
+		"shelve": func(req *SessionRequest) SessionResponse {
+			return h.runKegOp("shelve", false, func() SessionResponse { return h.handleKegShelve(req.ShelfName) })
+		},
+		"unshelve": func(req *SessionRequest) SessionResponse {
+			return h.runKegOp("unshelve", false, func() SessionResponse { return h.handleKegUnshelve(req.ShelfName) })
+		},
+		"status": func(req *SessionRequest) SessionResponse {
+			return h.handleStatusScoped(req.ShowBlobs, req.PathPrefix, req.RepoFilter)
+		},
+		"branch": func(req *SessionRequest) SessionResponse { return h.handleBranch(*req) },
+		"refs":   func(*SessionRequest) SessionResponse { return h.handleRefs() },
+		"reload": func(*SessionRequest) SessionResponse { return h.handleReload() },
+		"log":    func(req *SessionRequest) SessionResponse { return h.handleLog(*req) },
+		"tags":   func(req *SessionRequest) SessionResponse { return h.handleUpstreamTags(*req) },
+		"blame":  func(req *SessionRequest) SessionResponse { return h.handleUpstreamBlame(*req) },
+		"commit": func(req *SessionRequest) SessionResponse {
+			return h.runKegOp("commit", false, func() SessionResponse { return h.handleCommit(*req) })
+		},
 		"pull":       func(*SessionRequest) SessionResponse { return h.handlePull() },
 		"refresh":    func(*SessionRequest) SessionResponse { return h.handlePull() },
 		"discard":    func(*SessionRequest) SessionResponse { return h.handleDiscard() },
@@ -533,10 +614,19 @@ func (h *SessionSocketHandler) buildActions() map[string]sessionAction {
 		"conflicts":  func(*SessionRequest) SessionResponse { return h.handleConflicts() },
 		"push-blobs": func(*SessionRequest) SessionResponse { return h.handleUploadDeps() },
 		"blobs-info": func(*SessionRequest) SessionResponse { return h.handleBlobsInfo() },
-		"diff":       func(req *SessionRequest) SessionResponse { return h.handleDiff(req.Path, req.ShowBlobs) },
-		"list":       func(req *SessionRequest) SessionResponse { return h.handleFSList(req.Path) },
-		"read":       func(req *SessionRequest) SessionResponse { return h.handleFSRead(req.Path, req.Offset, req.Size) },
-		"stat":       func(req *SessionRequest) SessionResponse { return h.handleFSStat(req.Path) },
+		"diff": func(req *SessionRequest) SessionResponse {
+			filter := req.Path
+			if filter == "" {
+				filter = req.PathPrefix
+			}
+			if req.Staged {
+				return h.handleDiffStaged(filter, req.ShowBlobs)
+			}
+			return h.handleDiff(filter, req.ShowBlobs)
+		},
+		"list": func(req *SessionRequest) SessionResponse { return h.handleFSList(req.Path) },
+		"read": func(req *SessionRequest) SessionResponse { return h.handleFSRead(req.Path, req.Offset, req.Size) },
+		"stat": func(req *SessionRequest) SessionResponse { return h.handleFSStat(req.Path) },
 		"write": func(req *SessionRequest) SessionResponse {
 			return h.handleFSWrite(req.Path, req.Content, req.Mode, req.CreateParents)
 		},
@@ -694,6 +784,27 @@ func (h *SessionSocketHandler) handleStart() SessionResponse {
 }
 
 func (h *SessionSocketHandler) handleStatus(showBlobs bool) SessionResponse {
+	return h.handleStatusScoped(showBlobs, "", "")
+}
+
+func (h *SessionSocketHandler) handleStatusScoped(showBlobs bool, scopePath, repoFilter string) SessionResponse {
+	scopePath = strings.Trim(strings.TrimSpace(scopePath), "/")
+	repoFilter = strings.Trim(strings.TrimSpace(repoFilter), "/")
+	matchesScope := func(path, repository string) bool {
+		if repoFilter != "" {
+			if repository != "" {
+				if repository != repoFilter && !strings.HasPrefix(repository, repoFilter+"/") && !strings.HasPrefix(repoFilter, repository+"/") {
+					return false
+				}
+			} else if !requestedPathMatchesChange(repoFilter, path) {
+				return false
+			}
+		}
+		if scopePath != "" && !requestedPathMatchesChange(scopePath, path) {
+			return false
+		}
+		return true
+	}
 	id, createdAt, _, ok := h.sessionMgr.GetSessionInfo()
 	if !ok {
 		return SessionResponse{
@@ -714,6 +825,15 @@ func (h *SessionSocketHandler) handleStatus(showBlobs bool) SessionResponse {
 	if err != nil {
 		return SessionResponse{Success: false, Error: fmt.Sprintf("list staged entries: %v", err)}
 	}
+	if scopePath != "" || repoFilter != "" {
+		filteredStaged := stagedEntries[:0]
+		for _, entry := range stagedEntries {
+			if matchesScope(entry.Path, entry.RepositoryPath) {
+				filteredStaged = append(filteredStaged, entry)
+			}
+		}
+		stagedEntries = filteredStaged
+	}
 	stagedByPath := make(map[string]StagedIndexEntry, len(stagedEntries))
 	for _, entry := range stagedEntries {
 		stagedByPath[entry.Path] = entry
@@ -733,6 +853,9 @@ func (h *SessionSocketHandler) handleStatus(showBlobs bool) SessionResponse {
 	workspaceCount := 0
 
 	for _, c := range classified {
+		if (scopePath != "" || repoFilter != "") && !matchesScope(c.Path, c.Repository) {
+			continue
+		}
 		switch c.Scope {
 		case sessionChangeExcluded:
 			excludedCount++
@@ -775,6 +898,9 @@ func (h *SessionSocketHandler) handleStatus(showBlobs bool) SessionResponse {
 
 	for _, commit := range localCommits {
 		if commit.Pushed {
+			continue
+		}
+		if (scopePath != "" || repoFilter != "") && !localCommitMatchesScope(commit, scopePath, repoFilter) {
 			continue
 		}
 		pendingCommitList = append(pendingCommitList, localCommitInfoFromCommit(commit))
@@ -823,6 +949,7 @@ func (h *SessionSocketHandler) handleRefs() SessionResponse {
 			DisplayPath: entry.Repository.DisplayPath,
 			Ref:         entry.Repository.Ref,
 			CommitHash:  entry.Repository.CommitHash,
+			Source:      entry.Repository.Source,
 		})
 	}
 
@@ -830,6 +957,24 @@ func (h *SessionSocketHandler) handleRefs() SessionResponse {
 		Success:       true,
 		WorkspaceRefs: refs,
 	}
+}
+
+// handleReload invalidates cached workspace metadata and notifies the FUSE
+// layer so newly ingested repositories become visible without remounting.
+func (h *SessionSocketHandler) handleReload() SessionResponse {
+	if h.rootNode != nil && h.rootNode.WorkspaceManifest() != nil {
+		h.rootNode.WorkspaceManifest().Invalidate()
+	}
+	if h.attrCache != nil {
+		h.attrCache.Invalidate("")
+	}
+	if h.rootNode != nil {
+		h.rootNode.invalidateEntry("")
+		if err := h.rootNode.SyncWorkspaceGitProjection(h.ctx); err != nil {
+			h.logger.Warn("workspace git sync after reload failed", "error", err)
+		}
+	}
+	return SessionResponse{Success: true, Message: "workspace metadata reloaded"}
 }
 
 func (h *SessionSocketHandler) handleBranch(req SessionRequest) SessionResponse {
@@ -847,6 +992,16 @@ func (h *SessionSocketHandler) handleBranch(req SessionRequest) SessionResponse 
 		return h.handleBranchSwitch(req.BranchName)
 	case "delete":
 		return h.handleBranchDelete(req.BranchName)
+	case "keg-list":
+		return h.handleKegBranchList()
+	case "keg-create":
+		return h.runKegOp("branch-create", false, func() SessionResponse { return h.handleKegBranchCreate(req.BranchName) })
+	case "keg-switch":
+		return h.runKegOp("branch-switch", false, func() SessionResponse { return h.handleKegBranchSwitch(req.BranchName) })
+	case "keg-switch-create":
+		return h.runKegOp("branch-create", false, func() SessionResponse { return h.handleKegSwitchCreate(req.BranchName) })
+	case "keg-delete":
+		return h.runKegOp("branch-delete", true, func() SessionResponse { return h.handleKegBranchDelete(req.BranchName, req.Force) })
 	default:
 		return SessionResponse{Success: false, Error: fmt.Sprintf("unknown branch operation: %s", branchOp)}
 	}
@@ -1007,6 +1162,7 @@ func (h *SessionSocketHandler) handleCommit(req SessionRequest) SessionResponse 
 		AuthorName:              req.AuthorName,
 		AuthorEmail:             req.AuthorEmail,
 		RequestedBranchStrategy: req.RequestedBranchStrategy,
+		PathPrefix:              req.PathPrefix,
 	})
 	if err != nil {
 		return SessionResponse{
@@ -1101,9 +1257,14 @@ func (h *SessionSocketHandler) handleLog(req SessionRequest) SessionResponse {
 	if err != nil {
 		return SessionResponse{Success: false, Error: fmt.Sprintf("list local commits: %v", err)}
 	}
+	scopePath := strings.Trim(strings.TrimSpace(req.PathPrefix), "/")
+	repoFilter := strings.Trim(strings.TrimSpace(req.RepoFilter), "/")
 
 	commitList := make([]LocalCommitInfo, 0, len(localCommits))
 	for _, commit := range localCommits {
+		if (scopePath != "" || repoFilter != "") && !localCommitMatchesScope(commit, scopePath, repoFilter) {
+			continue
+		}
 		commitList = append(commitList, localCommitInfoFromCommit(commit))
 	}
 	sortLocalCommitInfosNewestFirst(commitList)
@@ -1231,6 +1392,26 @@ func (h *SessionSocketHandler) handleUpstreamBlame(req SessionRequest) SessionRe
 	return SessionResponse{Success: true, BlameLines: list}
 }
 
+func localCommitMatchesScope(commit LocalVirtualCommit, scopePath, repoFilter string) bool {
+	for _, repo := range commit.Repositories {
+		dp := strings.Trim(strings.TrimSpace(repo.DisplayPath), "/")
+		if dp == "" {
+			continue
+		}
+		if repoFilter != "" {
+			if dp == repoFilter || strings.HasPrefix(dp, repoFilter+"/") || strings.HasPrefix(repoFilter, dp+"/") {
+				return true
+			}
+		}
+		if scopePath != "" {
+			if scopePath == dp || strings.HasPrefix(scopePath, dp+"/") || strings.HasPrefix(dp, scopePath+"/") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func formatUnixTime(unix int64) string {
 	if unix <= 0 {
 		return ""
@@ -1304,6 +1485,20 @@ func (h *SessionSocketHandler) handlePull() SessionResponse {
 		}
 	}
 
+	// Capture base content for stored lightweight branches before refresh so
+	// touched-path merges have a stable 3-way base.
+	branches, err := h.sessionMgr.ListKegBranches()
+	if err != nil {
+		return SessionResponse{Success: false, Error: err.Error()}
+	}
+	for i := range branches {
+		if err := h.ensureKegBranchBaseBlobs(&branches[i]); err != nil {
+			return SessionResponse{Success: false, Error: err.Error()}
+		}
+	}
+	currentRaw, _, _ := h.sessionMgr.GetCurrentLogicalBranch()
+	currentBranchName := kegBranchDisplayName(currentRaw)
+
 	repos, err := h.collectPullRepositories(h.ctx)
 	if err != nil {
 		return SessionResponse{
@@ -1334,6 +1529,49 @@ func (h *SessionSocketHandler) handlePull() SessionResponse {
 		summary := h.applyPullMerge(h.ctx, captures)
 		if mergeMsg := summary.message(); mergeMsg != "" {
 			message = message + "; " + mergeMsg
+		}
+	}
+	if result != nil && result.Refreshed > 0 {
+		newRefs := make(map[string]KegBaseRef)
+		for _, ref := range h.kegBaseRefs() {
+			newRefs[ref.DisplayPath] = ref
+		}
+		var branchMessages []string
+		for i := range branches {
+			b := branches[i]
+			if kegBranchDisplayName(b.Name) == currentBranchName {
+				continue
+			}
+			stats, mergeErr := h.mergeKegBranchAfterPull(&b, newRefs)
+			if mergeErr != nil {
+				return SessionResponse{Success: false, Error: mergeErr.Error()}
+			}
+			if err := h.sessionMgr.PutKegBranch(b); err != nil {
+				return SessionResponse{Success: false, Error: err.Error()}
+			}
+			if msg := stats.message(b.Name); msg != "" {
+				branchMessages = append(branchMessages, msg)
+			}
+		}
+		// Keep the active branch record (if stored) in sync with the new base
+		// and the merged working snapshot.
+		if active, found, err := h.sessionMgr.GetKegBranch(currentBranchName); err == nil && found {
+			snap, capErr := h.sessionMgr.CaptureKegSnapshot(false)
+			if capErr == nil {
+				active.Snapshot = sanitizeSnapshotCopy(snap)
+				activeBase := make([]KegBaseRef, 0, len(newRefs))
+				for _, ref := range newRefs {
+					activeBase = append(activeBase, ref)
+				}
+				sort.Slice(activeBase, func(i, j int) bool { return activeBase[i].DisplayPath < activeBase[j].DisplayPath })
+				active.Base = activeBase
+				if blobErr := h.refreshKegBranchBaseBlobs(&active); blobErr == nil {
+					_ = h.sessionMgr.PutKegBranch(active)
+				}
+			}
+		}
+		if len(branchMessages) > 0 {
+			message = message + "; " + strings.Join(branchMessages, "; ")
 		}
 	}
 
@@ -1651,8 +1889,8 @@ func (h *SessionSocketHandler) handleDiff(filterPath string, showBlobs bool) Ses
 			continue
 		}
 
-		// Apply path filter if specified
-		if filterPath != "" && c.Path != filterPath {
+		// Apply path filter if specified (prefix/directory aware)
+		if filterPath != "" && !requestedPathMatchesChange(filterPath, c.Path) {
 			continue
 		}
 		if classified.Scope == sessionChangeExcluded {
@@ -1782,8 +2020,9 @@ func (h *SessionSocketHandler) handleDiff(filterPath string, showBlobs bool) Ses
 
 	if filterPath != "" && len(nonDepDiffs) == 0 && len(depDiffs) == 0 {
 		return SessionResponse{
-			Success: false,
-			Error:   fmt.Sprintf("file not found in changes: %s", filterPath),
+			Success:   true,
+			SessionID: session.ID,
+			Message:   fmt.Sprintf("no changes for %s", filterPath),
 		}
 	}
 

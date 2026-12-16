@@ -15,8 +15,15 @@ import (
 
 // OIDCConfig configures an OIDCVerifier.
 type OIDCConfig struct {
-	// Issuer is the expected token issuer (OIDC "iss"). Required.
+	// Issuer is the canonical OIDC issuer (OIDC "iss"). Required. It is used
+	// for endpoint/JWKS discovery and is always an accepted token issuer.
 	Issuer string
+	// AcceptedIssuers lists additional issuer values accepted in the token
+	// "iss" claim. This is useful when the same IdP is reachable under
+	// different hostnames (for example an internal service URL and an external
+	// ingress URL) so browser and CLI logins produce different `iss` values
+	// while signing with the same JWKS.
+	AcceptedIssuers []string
 	// Audience is the expected audience (OIDC "aud"). Required.
 	Audience string
 	// JWKSURL is the JSON Web Key Set endpoint. When empty it is discovered
@@ -92,6 +99,25 @@ func NewOIDCVerifier(cfg OIDCConfig) (*OIDCVerifier, error) {
 	if strings.TrimSpace(cfg.Audience) == "" {
 		return nil, fmt.Errorf("authz: OIDC audience is required")
 	}
+	cfg.Issuer = strings.TrimSpace(cfg.Issuer)
+	accepted := make([]string, 0, 1+len(cfg.AcceptedIssuers))
+	addIssuer := func(value string) {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			return
+		}
+		for _, existing := range accepted {
+			if existing == value {
+				return
+			}
+		}
+		accepted = append(accepted, value)
+	}
+	addIssuer(cfg.Issuer)
+	for _, issuer := range cfg.AcceptedIssuers {
+		addIssuer(issuer)
+	}
+	cfg.AcceptedIssuers = accepted
 	if cfg.GroupsClaim == "" {
 		cfg.GroupsClaim = defaultGroupsClaim
 	}
@@ -158,12 +184,31 @@ func (v *OIDCVerifier) Verify(ctx context.Context, rawToken string) (Identity, e
 		return Identity{}, fmt.Errorf("authz: verify signature: %w", err)
 	}
 
-	if err := std.Validate(jwt.Expected{
+	expected := jwt.Expected{
 		Issuer:      v.cfg.Issuer,
 		AnyAudience: jwt.Audience{v.cfg.Audience},
 		Time:        v.cfg.now(),
-	}); err != nil {
+	}
+	// go-jose checks one expected issuer; when multiple aliases are accepted,
+	// validate the rest of the claims first and then enforce membership.
+	hasAlternateIssuers := len(v.cfg.AcceptedIssuers) > 1
+	if hasAlternateIssuers {
+		expected.Issuer = ""
+	}
+	if err := std.Validate(expected); err != nil {
 		return Identity{}, fmt.Errorf("authz: invalid claims: %w", err)
+	}
+	if hasAlternateIssuers {
+		accepted := false
+		for _, issuer := range v.cfg.AcceptedIssuers {
+			if std.Issuer == issuer {
+				accepted = true
+				break
+			}
+		}
+		if !accepted {
+			return Identity{}, fmt.Errorf("authz: invalid claims: issuer %q is not accepted", std.Issuer)
+		}
 	}
 
 	id := Identity{

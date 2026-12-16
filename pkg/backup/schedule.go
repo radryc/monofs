@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/radryc/monofs/internal/pqcrypto"
 )
 
 // UnitSource is one on-disk unit to snapshot.
@@ -86,6 +88,9 @@ type Scheduler struct {
 	// Verify is optional; when nil the manifest is checked against the source
 	// tree using an FS reader.
 	Verify func(ctx context.Context, manifest Manifest) error
+	// PQSigner is optional; when set, RunOnce signs each manifest with a
+	// hybrid Ed25519 + ML-DSA-65 signature before writing it to OutputDir.
+	PQSigner *pqcrypto.Signer
 }
 
 func (s *Scheduler) now() time.Time {
@@ -130,6 +135,11 @@ func (s *Scheduler) RunOnce(ctx context.Context) (Manifest, error) {
 	}
 	if err := verify(ctx, manifest); err != nil {
 		return Manifest{}, fmt.Errorf("backup: verify %s: %w", manifest.ID, err)
+	}
+	if s.PQSigner != nil {
+		if err := SignManifestPQ(s.PQSigner, &manifest); err != nil {
+			return Manifest{}, fmt.Errorf("backup: sign %s: %w", manifest.ID, err)
+		}
 	}
 	if err := s.write(manifest); err != nil {
 		return Manifest{}, err

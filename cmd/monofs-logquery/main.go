@@ -9,7 +9,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,7 +17,6 @@ import (
 	"log/slog"
 	"net"
 	"os"
-	"os/exec"
 	"os/signal"
 	"strconv"
 	"strings"
@@ -51,8 +49,12 @@ func main() {
 	nativeMaxRange := flag.Duration("native-max-range", 6*time.Hour, "Auto mode: largest time range routed to the native scanner")
 	duckQueueThreshold := flag.Int("duckdb-queue-threshold", 2, "Auto mode: DuckDB queue depth above which small queries prefer native")
 	fallback := flag.Bool("fallback", true, "Fall back to the native scanner when DuckDB cannot run a query")
-	isolateSQL := flag.Bool("isolate-sql-queries", false, "Run DuckDB SQL console queries in a short-lived child process")
+	isolateSQL := flag.Bool("isolate-sql-queries", false, "Run DuckDB SQL console queries in isolated child worker processes")
 	isolateTimeout := flag.Duration("isolate-sql-timeout", 2*time.Minute, "Timeout for an isolated SQL query")
+	isolatedSQLWorkers := flag.Int("isolated-sql-workers", 2, "Number of pre-warmed isolated SQL worker processes")
+	isolatedSQLQueueSize := flag.Int("isolated-sql-queue-size", 8, "Maximum queued isolated SQL requests beyond active workers")
+	isolatedSQLQueueTimeout := flag.Duration("isolated-sql-queue-timeout", 2*time.Second, "Maximum time a request may wait for an isolated SQL worker before fast-failing")
+	sqlWorker := flag.Bool("sql-worker", false, "internal: run the persistent isolated SQL worker loop")
 	execSQLRequest := flag.Bool("exec-sql-request", false, "internal: execute one SQL request from stdin and exit")
 	selfTest := flag.Bool("self-test", false, "Open DuckDB, run a validation query, and exit")
 	sqlQuery := flag.String("sql", "", "Run an ad-hoc DuckDB SQL query and exit")
@@ -174,6 +176,13 @@ func main() {
 		logger.Info("DuckDB self-test passed")
 		return
 	}
+	if *sqlWorker {
+		if err := runIsolatedSQLWorker(context.Background(), engine); err != nil {
+			logger.Error("isolated SQL worker failed", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if *execSQLRequest {
 		if err := runIsolatedSQLRequest(context.Background(), engine); err != nil {
 			logger.Error("isolated SQL request failed", "error", err)
@@ -216,6 +225,29 @@ func main() {
 	if strings.TrimSpace(*telemetryEncryptionKeysJSON) != "" {
 		encryptionEnv = append(encryptionEnv, "MONOFS_TELEMETRY_ENCRYPTION_KEYS_JSON="+strings.TrimSpace(*telemetryEncryptionKeysJSON))
 	}
+	var sqlPool *isolatedSQLPool
+	if *isolateSQL {
+		pool, poolErr := newIsolatedSQLPool(context.Background(), isolatedSQLPoolConfig{
+			executable:   executable,
+			args:         isolatedSQLChildArgs(*dir, *memoryLimit, *tempDir, *maxTemp, *threads, *maxConns, *fallback, *logLevel),
+			env:          encryptionEnv,
+			logger:       logger,
+			workers:      *isolatedSQLWorkers,
+			queueSize:    *isolatedSQLQueueSize,
+			queueTimeout: *isolatedSQLQueueTimeout,
+			queryTimeout: *isolateTimeout,
+		})
+		if poolErr != nil {
+			logger.Error("start isolated SQL worker pool", "error", poolErr)
+			os.Exit(1)
+		}
+		sqlPool = pool
+		defer sqlPool.Close()
+		logger.Info("isolated SQL worker pool ready",
+			"workers", *isolatedSQLWorkers,
+			"queue_size", *isolatedSQLQueueSize,
+			"queue_timeout", isolatedSQLQueueTimeout.String())
+	}
 	queryServer := &logQueryServer{
 		engine:         engine,
 		logger:         logger,
@@ -224,6 +256,7 @@ func main() {
 		executable:     executable,
 		isolateArgs:    isolatedSQLChildArgs(*dir, *memoryLimit, *tempDir, *maxTemp, *threads, *maxConns, *fallback, *logLevel),
 		encryptionEnv:  encryptionEnv,
+		sqlPool:        sqlPool,
 	}
 	pb.RegisterMonoFSServer(grpcServer, queryServer)
 	healthServer := health.NewServer()
@@ -285,6 +318,7 @@ type logQueryServer struct {
 	executable     string
 	isolateArgs    []string
 	encryptionEnv  []string
+	sqlPool        *isolatedSQLPool
 }
 
 const (
@@ -399,18 +433,20 @@ type isolatedSQLRequest struct {
 	Limit                int32    `json:"limit,omitempty"`
 	VisiblePartitions    []string `json:"visible_partitions,omitempty"`
 	VisiblePartitionsSet bool     `json:"visible_partitions_set,omitempty"`
+	TimeoutMS            int64    `json:"timeout_ms,omitempty"`
 }
 
 type isolatedSQLResponse struct {
+	Ready       bool   `json:"ready,omitempty"`
 	ResultsJSON string `json:"results_json,omitempty"`
 	Error       string `json:"error,omitempty"`
 }
 
 func (s *logQueryServer) queryDuckDBSQLIsolated(ctx context.Context, req *pb.QueryDuckDBSQLRequest) (*pb.QueryDuckDBSQLResponse, error) {
-	if s == nil || s.executable == "" {
-		return nil, status.Error(codes.FailedPrecondition, "isolated SQL execution is not configured")
+	if s == nil || s.sqlPool == nil {
+		return nil, status.Error(codes.FailedPrecondition, "isolated SQL worker pool is not configured")
 	}
-	payload, err := json.Marshal(isolatedSQLRequest{
+	return s.sqlPool.Query(ctx, isolatedSQLRequest{
 		Dataset:              req.GetDataset(),
 		Query:                req.GetQuery(),
 		FromUnixNano:         req.GetFromUnixNano(),
@@ -419,45 +455,6 @@ func (s *logQueryServer) queryDuckDBSQLIsolated(ctx context.Context, req *pb.Que
 		VisiblePartitions:    append([]string(nil), req.GetVisiblePartitions()...),
 		VisiblePartitionsSet: req.GetVisiblePartitionsSet(),
 	})
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "marshal isolated sql request: %v", err)
-	}
-
-	timeout := s.isolateTimeout
-	if timeout <= 0 {
-		timeout = 2 * time.Minute
-	}
-	queryCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	args := append(append([]string(nil), s.isolateArgs...), "--exec-sql-request")
-	cmd := exec.CommandContext(queryCtx, s.executable, args...)
-	cmd.Env = mergeEnv(os.Environ(), s.encryptionEnv)
-	cmd.Stdin = bytes.NewReader(payload)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	runErr := cmd.Run()
-	var response isolatedSQLResponse
-	decodeErr := json.Unmarshal(stdout.Bytes(), &response)
-	if decodeErr != nil {
-		if errors.Is(queryCtx.Err(), context.DeadlineExceeded) {
-			return nil, status.Errorf(codes.DeadlineExceeded, "isolated sql query exceeded %s", timeout)
-		}
-		detail := strings.TrimSpace(stderr.String())
-		if len(detail) > 2048 {
-			detail = detail[:2048]
-		}
-		return nil, status.Errorf(codes.Internal, "isolated sql query failed: %v: %s", runErr, detail)
-	}
-	if response.Error != "" {
-		return nil, status.Errorf(codes.Internal, "isolated sql query failed: %s", response.Error)
-	}
-	if runErr != nil {
-		return nil, status.Errorf(codes.Internal, "isolated sql query failed: %v", runErr)
-	}
-	return &pb.QueryDuckDBSQLResponse{ResultsJson: response.ResultsJSON}, nil
 }
 
 // runIsolatedSQLRequest is the child side of queryDuckDBSQLIsolated. It reads a

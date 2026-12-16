@@ -16,13 +16,16 @@ import (
 
 // Bucket names for overlay database
 const (
-	bucketOverlayFiles    = "files"     // monofs path -> FileEntry JSON
-	bucketOverlayDeleted  = "deleted"   // monofs path -> deletion timestamp
-	bucketOverlayDirs     = "userdirs"  // root dir name -> creation timestamp
-	bucketOverlayStaged   = "staged"    // monofs path -> StagedIndexEntry JSON
-	bucketOverlayCommits  = "commits"   // local commit id -> LocalVirtualCommit JSON
-	bucketOverlayBranch   = "branch"    // branch metadata and mappings
-	bucketOverlayConflict = "conflicts" // monofs path -> SessionConflict JSON
+	bucketOverlayFiles       = "files"        // monofs path -> FileEntry JSON
+	bucketOverlayDeleted     = "deleted"      // monofs path -> deletion timestamp
+	bucketOverlayDirs        = "userdirs"     // root dir name -> creation timestamp
+	bucketOverlayStaged      = "staged"       // monofs path -> StagedIndexEntry JSON
+	bucketOverlayCommits     = "commits"      // local commit id -> LocalVirtualCommit JSON
+	bucketOverlayBranch      = "branch"       // branch metadata and mappings
+	bucketOverlayConflict    = "conflicts"    // monofs path -> SessionConflict JSON
+	bucketOverlayKegOps      = "keg_ops"      // operation id -> KegOperation JSON
+	bucketOverlayKegBranches = "keg_branches" // branch name -> KegBranchRecord JSON
+	bucketOverlayKegShelves  = "keg_shelves"  // shelf id -> KegShelfRecord JSON
 )
 
 // FileEntryType represents the type of an overlay file entry
@@ -112,6 +115,9 @@ func (odb *OverlayDB) initBuckets() error {
 		bucketOverlayCommits,
 		bucketOverlayBranch,
 		bucketOverlayConflict,
+		bucketOverlayKegOps,
+		bucketOverlayKegBranches,
+		bucketOverlayKegShelves,
 	}
 	for _, bucket := range buckets {
 		if err := odb.db.Update(func(tx *nutsdb.Tx) error {

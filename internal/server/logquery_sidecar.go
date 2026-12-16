@@ -80,6 +80,20 @@ func shouldFallbackSidecar(err error) bool {
 	}
 }
 
+// shouldFallbackSidecarSQL is deliberately narrower than
+// shouldFallbackSidecar: SQL overload (ResourceExhausted) and slow queries
+// (DeadlineExceeded) must fast-fail back to the caller instead of falling back
+// to a second local DuckDB engine, which would amplify saturation and hide the
+// backpressure signal.
+func shouldFallbackSidecarSQL(err error) bool {
+	switch status.Code(err) {
+	case codes.Unavailable, codes.Unimplemented:
+		return true
+	default:
+		return false
+	}
+}
+
 func (b *sidecarBackend) fallbackLogs(ctx context.Context, err error, query, service string, from, to time.Time, limit int, yield func(logengine.LogRecord) error) error {
 	if !b.fallback || !shouldFallbackSidecar(err) {
 		return err
@@ -126,7 +140,7 @@ func (b *sidecarBackend) QueryDuckDBSQL(ctx context.Context, dataset, query stri
 	}
 	resp, err := b.client.QueryDuckDBSQL(ctx, req)
 	if err != nil {
-		if b.fallback && shouldFallbackSidecar(err) {
+		if b.fallback && shouldFallbackSidecarSQL(err) {
 			b.logger.Warn("logquery sidecar unavailable, falling back to native DuckDB SQL", "error", err)
 			return b.DoctorBackend.QueryDuckDBSQL(ctx, dataset, query, from, to, limit, scope)
 		}
