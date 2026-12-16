@@ -200,3 +200,11 @@
   padding: 0 2px;
 }
 .theme-picker select option { background: var(--ui-panel); color: var(--ui-text); }
+
+@media (max-width: 900px) {
+  .app-topbar {
+    gap: 8px;
+    padding: 0 12px;
+  }
+  .app-topbar__crumb { display: none; }
+}
