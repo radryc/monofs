@@ -3,7 +3,7 @@ defineProps<{ loading?: boolean; error?: string | null }>()
 </script>
 
 <template>
-  <div class="bg-slate-900/60 backdrop-blur-sm border border-slate-700/40 rounded-2xl overflow-hidden">
+  <div class="bg-slate-900/60 backdrop-blur-sm border border-slate-700/40 rounded-2xl overflow-hidden min-w-0">
     <!-- Card header -->
     <div v-if="$slots.header" class="px-6 py-4 border-b border-slate-700/40">
       <slot name="header" />
