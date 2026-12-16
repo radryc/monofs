@@ -166,7 +166,7 @@ const secondaryStats = computed(() => [
   { icon: Zap, label: 'Avg search', value: searchStats.value ? `${searchStats.value.avg_search_duration_ms?.toFixed(0) ?? 0}ms` : '-' },
   { icon: Download, label: 'Fetched from origin', value: fetcherStats.value ? formatBytes(fetcherStats.value.total_bytes_fetched || 0) : '-' },
   { icon: ShieldCheck, label: 'Active failovers', value: statusMetrics.value.failovers_active ?? '-' },
-  { icon: ScrollText, label: 'Workspace WAL', value: statusMetrics.value.workspace_wal_enabled === 1 ? 'enabled' : 'memory' },
+  { icon: ScrollText, label: 'Workspace WAL', value: statusMetrics.value.workspace_wal_enabled === 1 ? 'On-disk' : 'In-memory' },
 ])
 
 const attentionCount = computed(() => {
