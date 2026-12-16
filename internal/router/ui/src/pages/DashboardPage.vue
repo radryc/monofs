@@ -311,7 +311,7 @@ function shortHash(value: string | undefined): string {
     </div>
 
     <!-- Secondary metrics -->
-    <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-2 mb-6">
+    <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-2 mb-6">
       <StatCard v-for="stat in secondaryStats" :key="stat.label" :icon="stat.icon" :label="stat.label" :value="stat.value" />
     </div>
 
@@ -361,7 +361,7 @@ function shortHash(value: string | undefined): string {
           </div>
         </div>
       </template>
-      <div v-if="dedupedNodes.length" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-2 p-3">
+      <div v-if="dedupedNodes.length" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-2 p-3">
         <div v-for="node in dedupedNodes" :key="node.id"
           class="rounded-lg border px-3 py-2.5 flex flex-col gap-1.5 transition-colors text-xs"
           :class="node.healthy ? 'bg-slate-800/40 border-slate-700/40' : 'bg-rose-950/20 border-rose-700/30'">
@@ -381,7 +381,7 @@ function shortHash(value: string | undefined): string {
           <div>
             <div class="flex items-center justify-between gap-1 mb-0.5">
               <span class="text-slate-500">Disk</span>
-              <span v-if="node.disk_total" class="text-slate-300">
+              <span v-if="node.disk_total" class="text-slate-300 whitespace-nowrap tabular-nums">
                 {{ formatBytes(node.disk_used) }} / {{ formatBytes(diskFree(node)) }}
                 <span class="text-slate-500">({{ Math.round((node.disk_used / node.disk_total) * 100) }}%)</span>
               </span>
