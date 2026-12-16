@@ -103,7 +103,7 @@ const navItems = [
     </aside>
 
     <!-- Main content -->
-    <main class="flex-1 ml-0 lg:ml-[236px] min-h-screen" id="main-content">
+    <main class="flex-1 min-w-0 ml-0 lg:ml-[236px] min-h-screen" id="main-content">
       <header class="app-topbar">
         <button type="button" class="s-icon-btn lg:hidden" aria-label="Toggle navigation" @click="sidebarOpen = !sidebarOpen">
           <Menu class="w-4 h-4" />
@@ -113,10 +113,10 @@ const navItems = [
           <span class="app-topbar__sep">/</span>
           <strong class="app-topbar__title">{{ pageTitle }}</strong>
         </div>
-        <div class="flex items-center gap-3">
+        <div class="flex items-center gap-3 min-w-0">
           <AskDrawer />
           <CommandPalette />
-          <span v-if="currentUser" class="text-xs text-slate-400" title="Signed in">{{ currentUser }}</span>
+          <span v-if="currentUser" class="hidden md:inline text-xs text-slate-400 truncate" title="Signed in">{{ currentUser }}</span>
           <ThemePicker />
           <a href="/auth/logout" class="text-xs font-medium text-slate-400 hover:text-slate-200 no-underline" title="Sign out">Sign out</a>
         </div>
