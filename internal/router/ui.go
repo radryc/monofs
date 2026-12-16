@@ -895,21 +895,28 @@ func (r *Router) handleStatus(w http.ResponseWriter, req *http.Request) {
 
 func (r *Router) handleRepositoriesList(w http.ResponseWriter, req *http.Request) {
 	// Peer-merge requests must return this router's own state so the caller
-	// can merge it. Do not serve or populate the merged cache for them.
-	peerMerge := req.Header.Get("X-MonoFS-Peer-Merge") != ""
+	// can merge it. Build that snapshot directly instead of enqueueing on the
+	// shared UI worker: during /api/routers fan-out the peer may be inside its
+	// own buildRoutersData call, and routing the callback through the same
+	// worker deadlocks until the peer timeout expires.
+	if req.Header.Get("X-MonoFS-Peer-Merge") != "" {
+		data := r.filterRepositoriesData(req, r.buildRepositoriesData())
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(data)
+		return
+	}
+
 	// Serve cached data when fresh to keep UI responsive under load.
 	const cacheTTL = 3 * time.Second
-	if !peerMerge {
-		r.repoCacheMu.RLock()
-		if r.repoCache != nil && time.Since(r.repoCacheAt) < cacheTTL {
-			data := r.filterRepositoriesData(req, r.repoCache)
-			r.repoCacheMu.RUnlock()
-			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(data)
-			return
-		}
+	r.repoCacheMu.RLock()
+	if r.repoCache != nil && time.Since(r.repoCacheAt) < cacheTTL {
+		data := r.filterRepositoriesData(req, r.repoCache)
 		r.repoCacheMu.RUnlock()
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(data)
+		return
 	}
+	r.repoCacheMu.RUnlock()
 
 	// Request data via channel (non-blocking, handled by separate goroutine)
 	data, err := r.sendUIRequest(UIRequestRepositories, 5*time.Second)
@@ -924,13 +931,11 @@ func (r *Router) handleRepositoriesList(w http.ResponseWriter, req *http.Request
 	}
 
 	if repos, ok := data.(*RepositoriesData); ok {
-		if !peerMerge {
-			r.mergePeerRepositories(req, repos)
-			r.repoCacheMu.Lock()
-			r.repoCache = repos
-			r.repoCacheAt = time.Now()
-			r.repoCacheMu.Unlock()
-		}
+		r.mergePeerRepositories(req, repos)
+		r.repoCacheMu.Lock()
+		r.repoCache = repos
+		r.repoCacheAt = time.Now()
+		r.repoCacheMu.Unlock()
 		data = r.filterRepositoriesData(req, repos)
 	}
 
