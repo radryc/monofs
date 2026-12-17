@@ -141,18 +141,29 @@ func (h *SessionSocketHandler) readTheirs(path string) (content []byte, exists b
 }
 
 func addBranchConflict(snap *KegSnapshot, path, reason string) {
+	addBranchConflictSides(snap, path, reason, false, nil, false, nil, false, nil)
+}
+
+func addBranchConflictSides(snap *KegSnapshot, path, reason string, oursExists bool, ours []byte, theirsExists bool, theirs []byte, baseExists bool, base []byte) {
+	conflict := SessionConflict{
+		Path:          path,
+		Reason:        reason,
+		CreatedAt:     time.Now().UTC(),
+		SidesCaptured: true,
+		OursExists:    oursExists,
+		OursContent:   append([]byte(nil), ours...),
+		TheirsExists:  theirsExists,
+		TheirsContent: append([]byte(nil), theirs...),
+		BaseExists:    baseExists,
+		BaseContent:   append([]byte(nil), base...),
+	}
 	for i := range snap.Conflicts {
 		if snap.Conflicts[i].Path == path {
-			snap.Conflicts[i].Reason = reason
-			snap.Conflicts[i].CreatedAt = time.Now().UTC()
+			snap.Conflicts[i] = conflict
 			return
 		}
 	}
-	snap.Conflicts = append(snap.Conflicts, SessionConflict{
-		Path:      path,
-		Reason:    reason,
-		CreatedAt: time.Now().UTC(),
-	})
+	snap.Conflicts = append(snap.Conflicts, conflict)
 }
 
 func updateBranchStagedEntry(snap *KegSnapshot, path string, content []byte, mode uint32, exists bool) {
@@ -333,14 +344,16 @@ func (h *SessionSocketHandler) mergeKegBranchPath(b *KegBranchRecord, path strin
 			}
 			updateBranchStagedEntry(&b.Snapshot, path, merged, file.Mode, true)
 			if conflicts > 0 {
-				addBranchConflict(&b.Snapshot, path, "both sides created the file")
+				addBranchConflictSides(&b.Snapshot, path, "both sides created the file",
+					true, ours, true, theirs, false, nil)
 				stats.Conflicted++
 			} else {
 				stats.Merged++
 			}
 			return nil
 		case baseExists && !theirsExists:
-			addBranchConflict(&b.Snapshot, path, "local modify vs upstream delete")
+			addBranchConflictSides(&b.Snapshot, path, "local modify vs upstream delete",
+				true, ours, false, nil, true, base)
 			stats.Conflicted++
 			return nil
 		case bytes.Equal(base, theirs):
@@ -361,7 +374,8 @@ func (h *SessionSocketHandler) mergeKegBranchPath(b *KegBranchRecord, path strin
 			}
 			updateBranchStagedEntry(&b.Snapshot, path, merged, file.Mode, true)
 			if conflicts > 0 {
-				addBranchConflict(&b.Snapshot, path, "both sides modified")
+				addBranchConflictSides(&b.Snapshot, path, "both sides modified",
+					true, ours, true, theirs, true, base)
 				stats.Conflicted++
 			} else {
 				stats.Merged++
@@ -392,7 +406,8 @@ func (h *SessionSocketHandler) mergeKegBranchPath(b *KegBranchRecord, path strin
 				}
 				updateBranchStagedEntry(&b.Snapshot, path, theirs, 0, false)
 			}
-			addBranchConflict(&b.Snapshot, path, "local delete vs upstream modify")
+			addBranchConflictSides(&b.Snapshot, path, "local delete vs upstream modify",
+				false, nil, theirsExists, theirs, baseExists, base)
 			stats.Conflicted++
 			return nil
 		}

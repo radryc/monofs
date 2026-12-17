@@ -45,18 +45,22 @@ keg pull
 | `keg mv <src> <dst>` | Move/rename files, symlinks, or directories. |
 | `keg restore [--staged] [paths...]` | Discard local changes for paths (or all); `--staged` unstages only. |
 | `keg unstage [paths...]` | Remove staged entries without touching working files. |
-| `keg commit [-m msg] [--amend] [--no-stage]` | Create local virtual commit. Default auto-stages all pending source changes in the working scope. `--amend` updates the latest unpushed local commit. |
+| `keg commit [-m msg] [--amend] [--no-stage] [paths...]` | Create local virtual commit. Default auto-stages all pending source changes in the working scope; explicit paths restrict scope (may span repositories). Opens `$EDITOR` when `-m` is omitted on a TTY. `--amend` updates the latest unpushed local commit. |
 | `keg log [--upstream] [--oneline] [-n N]` | Local commit history; `--upstream` shows remote history. |
 | `keg show <id>` | Details and file operations of a local commit. |
-| `keg branch` | List branches; `create <name>` forks current state without switching; `delete [-f] <name>`. |
-| `keg switch <name>` / `keg switch -c <name>` / `keg checkout` | Switch lightweight branch or create+switch. Uncommitted changes are carried when safe; overlapping changes are refused with a `keg shelve` suggestion. |
-| `keg shelve [name]` / `keg unshelve [name]` | Save the working delta aside / restore it. |
-| `keg undo` / `keg op log` | Undo the latest local operation / inspect operation history. |
+| `keg branch` | List branches; `create <name>` forks current state without switching; `rename <old> <new>` renames a non-current branch; `delete [-f] <name>`. |
+| `keg switch <name>` / `keg switch -c <name>` / `keg switch -` / `keg checkout` | Switch lightweight branch or create+switch; `-` returns to the previous branch. Uncommitted changes are carried when safe; overlapping changes are refused with a `keg shelve` suggestion. |
+| `keg shelve [name]` / `keg unshelve [name]` | Save the working delta aside / restore it. `keg shelve list` and `keg shelve delete <name>` manage shelves. |
+| `keg undo` / `keg op log` / `keg op prune [--keep N]` | Undo the latest local operation / inspect or prune operation history (prune also runs blob GC). |
 | `keg pull` | Refresh workspace repositories from upstream; merges local changes and records conflicts. |
 | `keg push [--push-mode squash|preserve]` | Publish pending local commits on the current branch upstream. |
 | `keg refs` | Tracked branch/commit/backend source for mounted repositories. |
 | `keg remote -v` | Synthesized remotes: `origin monofs://<mount>/<display-path>` and `backend <source-url>` (when present). |
 | `keg clone <url> [dir]` | Ensure repository is available (ingesting through the router if needed and reloading the workspace), then create a symlink directory to the workspace repo. |
+| `keg gc` | Remove unreferenced content-addressed snapshot blobs (branches, shelves, and op log references are kept). |
+| `keg completion bash|zsh|fish` | Print shell completion script. |
+| `keg monofs <subcommand>` | MonoFS extras: `search`, `setup`, `blobs-info`, `push-deps`/`push-blobs`, `list`/`ls`, `stat`, `read`/`cat`, `write`, `mkdir`. Dependencies under `dependency/` remain visible and writable for builds. |
+| `keg resolve --ours|--theirs [--base] [paths...]` | Resolve merge conflicts by choosing a side; writes the chosen content/deletion, clears the conflict, stages by default (`--no-stage` to review). `--list` lists conflicts. |
 | `keg tags` / `keg blame <path>` / `keg conflicts` / `keg discard` | Upstream reads, conflicts, and session reset. |
 
 ## Global flags and environment
@@ -81,6 +85,50 @@ switching reports drift instead of silently applying stale content.
 
 `keg shelve` snapshots the current working delta (content-addressed blobs) and
 clears the working overlay; `keg unshelve` restores it if paths do not overlap.
+
+On `keg pull`, base refs for untouched repositories are advanced, and branches
+that touch refreshed paths are 3-way merged against stored base blobs (conflicts
+are recorded on the branch snapshot and become visible on switch). Branch and
+shelf records are included in the undo snapshot, so `keg undo` restores records
+as well as working state.
+
+
+## keg vs monofs-session
+
+Both tools talk to the same MonoFS writable overlay session over the Unix
+session socket and share the same server-side commit/push/pull protocol, but
+they serve different layers:
+
+| Area | keg | monofs-session |
+|---|---|---|
+| Focus | Human VCS workflow for day-to-day source changes | Low-level session/socket CLI and MonoFS-specific tools |
+| Auth & mount | `keg login` (SSO, token refresh), `keg init /path`, `keg unmount`, `keg mounts` | Assumes a running writable `monofs-client` mount; no login or mount lifecycle |
+| Scoping | Status/diff/log/commit/restore are scoped to cwd/repo by default | Commands operate on the whole mounted workspace |
+| Staging | `commit` auto-stages all changes in scope; `add` for partial staging; `unstage` and `diff --staged` | Explicit `add`/`rm` snapshot whole files into the staged index; `commit` commits whatever is staged |
+| Commit extras | `commit --amend`, `show <id>`, `oplog`, `undo` | No amend/show/undo; `log` local list and `--upstream` |
+| Branches | Lightweight delta branches: `branch create`, `switch -c`, switch with safe dirty-change carry/refusal, base-drift detection, pull merges branch bases | Logical branch label only; `branch switch` changes the current label without rewriting the working tree |
+| Shelves / recovery | `shelve`/`unshelve` (list/delete), `undo` across mutations and branch/shelf records, `gc` for snapshot blobs | `discard` resets the whole session; no shelves, undo, or gc |
+| Diff | Working and staged diffs, scoped paths | Working diff only (plus blob deps) |
+| Move/rename | `mv` for files/symlinks/directories | Not provided (use filesystem operations / explicit rm+write) |
+| Sync | `pull` (skips non-refreshable managed repos, merges local changes and branch deltas), `push` | Same underlying `pull`/`push` actions, without branch-delta reconciliation |
+| Remote/clone | `remote -v` synthesized monofs/backend remotes; `clone` ingests missing repos via router, reloads workspace, creates shortcut outside mount or reports mount path inside | No `remote`/`clone` |
+| Monofs extras | Available under `keg monofs ...`: `search`, `setup`, `blobs-info`, `push-deps`/`push-blobs`, low-level `list`/`stat`/`read`/`write`/`mkdir` | Same commands directly as top-level commands |
+| Help | `keg help` / `keg help <command>` / `keg <command> --help` | Basic usage text |
+
+Practical notes:
+- You can alternate between `keg` and `monofs-session` on the same mount: both
+  use the same overlay database and local commits. However `monofs-session`
+  does not understand keg-only metadata (lightweight branch records, shelves,
+  operation log, content-addressed blobs), so prefer `keg` for branch/shelf/
+  undo operations.
+- `monofs-session` remains built as a legacy/compatibility CLI and for the
+  MonoFS-specific extras listed above.
+- Managed system namespaces (`doctor`, `guardian`, `guardian-system`, `atlas`)
+  are hidden from the virtual monorepo workspace view; they are not user source
+  repositories. Dependency data under `dependency/` stays visible and writable
+  for builds. When access-policy enforcement is enabled, `atlas` and
+  `guardian-system` reads are admin-only at the router and storage-node layers,
+  including via the `.monofs/system` view.
 
 ## Automated end-to-end test
 

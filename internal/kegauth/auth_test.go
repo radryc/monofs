@@ -251,3 +251,37 @@ func TestLoginPKCEFallback(t *testing.T) {
 		t.Fatalf("access token = %q", creds.Token.AccessToken)
 	}
 }
+
+func TestTokenProviderReloadsCredentialsAfterExternalLogin(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "credentials.json")
+	now := time.Unix(1_700_000_000, 0)
+	old := &Credentials{
+		Router:   "router:9090",
+		TokenURL: "http://127.0.0.1:1/never",
+		ClientID: "keg",
+		Token:    &authz.TokenResponse{AccessToken: "old", RefreshToken: "rt-old", ExpiresIn: 60, ObtainedAt: now.Unix()},
+	}
+	if err := SaveCredentials(path, old); err != nil {
+		t.Fatal(err)
+	}
+	p := NewTokenProvider(path)
+	p.Now = func() time.Time { return now.Add(10 * time.Minute) }
+	if _, err := p.Token(context.Background()); err == nil {
+		t.Fatal("expected expired old token refresh to fail")
+	}
+	// Simulate an external `keg login` writing fresh credentials.
+	fresh := &Credentials{
+		Router: "router:9090",
+		Token:  &authz.TokenResponse{AccessToken: "fresh", ExpiresIn: 3600, ObtainedAt: now.Unix()},
+	}
+	if err := SaveCredentials(path, fresh); err != nil {
+		t.Fatal(err)
+	}
+	tok, err := p.Token(context.Background())
+	if err != nil {
+		t.Fatalf("Token after reload: %v", err)
+	}
+	if tok != "fresh" {
+		t.Fatalf("Token = %q, want fresh", tok)
+	}
+}

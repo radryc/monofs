@@ -70,6 +70,8 @@ func TestPolicyAllowsPath(t *testing.T) {
 		{"intermediate path passes", foo, "github.com/acme", true},
 		{"guardian-system requires admin", foo, "guardian-system/.access/envs/dev.yaml", false},
 		{"guardian-system admin", admin, "guardian-system/.access/envs/dev.yaml", true},
+		{"atlas requires admin", foo, "atlas/v1/keys/default/key.yaml", false},
+		{"atlas admin", admin, "atlas/v1/keys/default/key.yaml", true},
 		{"admin sees repo", admin, "github.com/anything/at-all", true},
 		{"anonymous repo denied", anon, "github.com/acme/payments-api/x.go", false},
 		{"anonymous doctor denied", anon, "doctor/v1/query/x", false},

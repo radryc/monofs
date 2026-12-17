@@ -557,3 +557,94 @@ func (sm *SessionManager) DeleteKegOperation(id string) error {
 	}
 	return sm.db.DeleteKegOperation(id)
 }
+
+// GarbageCollectKegBlobs removes content-addressed blobs not referenced by any
+// branch, shelf, or operation-log snapshot.
+func (sm *SessionManager) GarbageCollectKegBlobs() (removed int, reclaimed int64, err error) {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	if sm.current == nil || sm.db == nil {
+		return 0, 0, fmt.Errorf("no active session")
+	}
+	referenced := make(map[string]struct{})
+	var addSnap func(KegSnapshot)
+	addBranchRefs := func(b KegBranchRecord, refs map[string]struct{}) {
+		for _, f := range b.Snapshot.Files {
+			if f.BlobHash != "" {
+				refs[f.BlobHash] = struct{}{}
+			}
+		}
+		for _, h := range b.BaseBlobs {
+			if h != "" {
+				refs[h] = struct{}{}
+			}
+		}
+	}
+	addSnap = func(s KegSnapshot) {
+		for _, f := range s.Files {
+			if f.BlobHash != "" {
+				referenced[f.BlobHash] = struct{}{}
+			}
+		}
+		for _, b := range s.Branches {
+			addBranchRefs(b, referenced)
+		}
+		for _, sh := range s.Shelves {
+			addSnap(sh.Snapshot)
+		}
+	}
+	if ops, listErr := sm.db.ListKegOperations(); listErr == nil {
+		for _, op := range ops {
+			addSnap(op.Before)
+			addSnap(op.After)
+		}
+	}
+	if branches, listErr := sm.db.ListKegBranches(); listErr == nil {
+		for _, b := range branches {
+			addBranchRefs(b, referenced)
+		}
+	}
+	if shelves, listErr := sm.db.ListKegShelves(); listErr == nil {
+		for _, sh := range shelves {
+			addSnap(sh.Snapshot)
+		}
+	}
+	blobRoot := sm.kegBlobDir()
+	entries, readErr := os.ReadDir(blobRoot)
+	if readErr != nil {
+		if os.IsNotExist(readErr) {
+			return 0, 0, nil
+		}
+		return 0, 0, readErr
+	}
+	for _, dir := range entries {
+		if !dir.IsDir() {
+			continue
+		}
+		dirPath := filepath.Join(blobRoot, dir.Name())
+		files, err := os.ReadDir(dirPath)
+		if err != nil {
+			continue
+		}
+		for _, f := range files {
+			if f.IsDir() {
+				continue
+			}
+			hash := f.Name()
+			if strings.HasSuffix(hash, ".tmp") {
+				continue
+			}
+			if _, ok := referenced[hash]; ok {
+				continue
+			}
+			path := filepath.Join(dirPath, hash)
+			if info, statErr := f.Info(); statErr == nil {
+				reclaimed += info.Size()
+			}
+			if err := os.Remove(path); err == nil {
+				removed++
+			}
+		}
+	}
+	return removed, reclaimed, nil
+}

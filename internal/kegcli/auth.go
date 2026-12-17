@@ -16,7 +16,9 @@ import (
 	"github.com/radryc/monofs/internal/transport"
 	"github.com/radryc/monofs/pkg/authz"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 )
 
 func openBrowser(url string) error {
@@ -38,6 +40,29 @@ func validateRouterToken(ctx context.Context, routerAddr, token string) error {
 	if strings.TrimSpace(routerAddr) == "" {
 		return fmt.Errorf("router address is empty")
 	}
+	var lastErr error
+	backoff := 500 * time.Millisecond
+	for attempt := 0; attempt < 4; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return lastErr
+			case <-time.After(backoff):
+			}
+			backoff *= 2
+		}
+		lastErr = validateRouterTokenOnce(ctx, routerAddr, token)
+		if lastErr == nil {
+			return nil
+		}
+		if !isTransientRouterError(lastErr) {
+			return lastErr
+		}
+	}
+	return lastErr
+}
+
+func validateRouterTokenOnce(ctx context.Context, routerAddr, token string) error {
 	tr, err := transport.Load()
 	if err != nil {
 		return fmt.Errorf("load transport config: %w", err)
@@ -55,10 +80,25 @@ func validateRouterToken(ctx context.Context, routerAddr, token string) error {
 		ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token)
 	}
 	client := pb.NewMonoFSRouterClient(conn)
-	if _, err := client.GetClusterInfo(ctx, &pb.ClusterInfoRequest{}); err != nil {
-		return fmt.Errorf("router rejected credentials: %w", err)
+	_, err = client.GetClusterInfo(ctx, &pb.ClusterInfoRequest{})
+	return err
+}
+
+func isTransientRouterError(err error) bool {
+	if err == nil {
+		return false
 	}
-	return nil
+	st, ok := status.FromError(err)
+	if !ok {
+		// Non-gRPC errors (DNS/dial failures) are treated as transient.
+		return true
+	}
+	switch st.Code() {
+	case codes.Unavailable, codes.DeadlineExceeded, codes.Canceled:
+		return true
+	default:
+		return false
+	}
 }
 
 func splitScopes(raw string) []string {
@@ -148,7 +188,7 @@ func runLogin(args []string, out, errOut io.Writer) error {
 	if effectiveAudience == "" {
 		effectiveAudience = effectiveClientID
 	}
-	effectiveSecret := pick(*clientSecret, "KEG_OIDC_CLIENT_SECRET", "", credVal(existing, func(c *kegauth.Credentials) string { return c.ClientSecret }), "")
+	effectiveSecret := pick(*clientSecret, "KEG_OIDC_CLIENT_SECRET", cfg.ClientSecret, credVal(existing, func(c *kegauth.Credentials) string { return c.ClientSecret }), "")
 	scopeStr := strings.TrimSpace(*scopesRaw)
 	if scopeStr == "" {
 		scopeStr = strings.TrimSpace(os.Getenv("KEG_OIDC_SCOPES"))
@@ -204,12 +244,16 @@ func runLogin(args []string, out, errOut io.Writer) error {
 		creds = c
 	}
 
-	// Validate token unless explicitly skipped. Network errors or rejection
-	// are reported before installing credentials.
+	// Validate the token against the router. Rejections (audience/issuer
+	// mismatch) fail without touching stored credentials. Transient router
+	// connectivity failures still persist the freshly approved credentials so
+	// the user does not have to repeat the browser flow; the mount will pick
+	// them up and recover once the router is reachable.
 	verifyCtx, verifyCancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer verifyCancel()
-	if err := validateRouterToken(verifyCtx, effectiveRouter, creds.Token.AccessToken); err != nil {
-		return fmt.Errorf("%w (check --router, OIDC audience/client configuration)", err)
+	verifyErr := validateRouterToken(verifyCtx, effectiveRouter, creds.Token.AccessToken)
+	if verifyErr != nil && !isTransientRouterError(verifyErr) {
+		return fmt.Errorf("router rejected credentials: %w (check --router, OIDC audience/client configuration)", verifyErr)
 	}
 
 	if err := kegauth.SaveCredentials(credPath, creds); err != nil {
@@ -225,11 +269,17 @@ func runLogin(args []string, out, errOut io.Writer) error {
 	if effectiveAudience != "" {
 		cfg.Audience = effectiveAudience
 	}
+	if effectiveSecret != "" {
+		cfg.ClientSecret = effectiveSecret
+	}
 	if len(scopes) > 0 {
 		cfg.Scopes = scopes
 	}
 	if err := SaveConfig(cfg); err != nil {
 		return err
+	}
+	if verifyErr != nil {
+		fmt.Fprintf(errOut, "Warning: credentials saved, but router verification failed (%v). Start/check the router port-forward, then run 'keg init <path>'.\n", verifyErr)
 	}
 
 	fmt.Fprintf(out, "Logged in to %s\n", effectiveRouter)

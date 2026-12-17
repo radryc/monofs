@@ -64,12 +64,12 @@ func (u UnitSnapshot) Validate() error {
 
 // Manifest is the backup manifest.
 type Manifest struct {
-	Version      int            `json:"version"`
-	ID           string         `json:"id"`
-	CreatedAt    time.Time      `json:"createdAt"`
-	Units        []UnitSnapshot `json:"units"`
-	Encryption   Encryption     `json:"encryption"`
-	Retention    Retention      `json:"retention"`
+	Version      int                       `json:"version"`
+	ID           string                    `json:"id"`
+	CreatedAt    time.Time                 `json:"createdAt"`
+	Units        []UnitSnapshot            `json:"units"`
+	Encryption   Encryption                `json:"encryption"`
+	Retention    Retention                 `json:"retention"`
 	PreviousID   string                    `json:"previousId,omitempty"`
 	PreviousHash string                    `json:"previousHash,omitempty"`
 	Signature    *pqcrypto.HybridSignature `json:"signature,omitempty"`

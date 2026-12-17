@@ -314,6 +314,7 @@ func (h *SessionSocketHandler) handleKegAmend(req SessionRequest) SessionRespons
 		AuthorEmail:             req.AuthorEmail,
 		RequestedBranchStrategy: req.RequestedBranchStrategy,
 		PathPrefix:              req.PathPrefix,
+		PathPrefixes:            req.Paths,
 	})
 	if err != nil {
 		return SessionResponse{Success: false, Error: err.Error()}
@@ -582,4 +583,33 @@ func (h *SessionSocketHandler) handleKegShow(commitID string) SessionResponse {
 		data.Repositories = append(data.Repositories, rd)
 	}
 	return SessionResponse{Success: true, ShowData: data}
+}
+
+func (h *SessionSocketHandler) handleKegOpPrune(keep int) SessionResponse {
+	if !h.sessionMgr.HasActiveSession() {
+		return SessionResponse{Success: false, Error: "no active session"}
+	}
+	if keep < 0 {
+		return SessionResponse{Success: false, Error: "keep count must be >= 0"}
+	}
+	ops, err := h.sessionMgr.ListKegOperations()
+	if err != nil {
+		return SessionResponse{Success: false, Error: err.Error()}
+	}
+	remove := len(ops) - keep
+	if remove < 0 {
+		remove = 0
+	}
+	for i := 0; i < remove; i++ {
+		if err := h.sessionMgr.DeleteKegOperation(ops[i].ID); err != nil {
+			return SessionResponse{Success: false, Error: fmt.Sprintf("prune operation %s: %v", ops[i].ID, err)}
+		}
+	}
+	removedBlobs, reclaimed, err := h.sessionMgr.GarbageCollectKegBlobs()
+	if err != nil {
+		return SessionResponse{Success: false, Error: fmt.Sprintf("gc after prune: %v", err)}
+	}
+	msg := fmt.Sprintf("pruned %d operation(s), kept %d; garbage-collected %d blob(s), reclaimed %d bytes",
+		remove, len(ops)-remove, removedBlobs, reclaimed)
+	return SessionResponse{Success: true, Message: msg}
 }

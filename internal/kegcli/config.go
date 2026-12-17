@@ -19,6 +19,7 @@ type Config struct {
 	Router           string   `json:"router,omitempty"`
 	Issuer           string   `json:"issuer,omitempty"`
 	ClientID         string   `json:"client_id,omitempty"`
+	ClientSecret     string   `json:"client_secret,omitempty"`
 	Audience         string   `json:"audience,omitempty"`
 	Scopes           []string `json:"scopes,omitempty"`
 	UseExternalAddrs bool     `json:"use_external_addrs,omitempty"`

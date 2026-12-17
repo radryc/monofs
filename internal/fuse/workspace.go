@@ -24,7 +24,7 @@ const (
 	syntheticWorkspaceSystemPath     = ".monofs/system"
 	syntheticWorkspaceManifestPath   = ".monofs/workspace.json"
 	workspaceManifestTTL             = 30 * time.Second
-	monorepoGitignore                = "/.git\n/dependency/\n/doctor/\n/guardian/\n/guardian-system/\n/.monofs/\n**/.git\n"
+	monorepoGitignore                = "/.git\n/dependency/\n/doctor/\n/guardian/\n/guardian-system/\n/atlas/\n/.monofs/\n**/.git\n"
 )
 
 // WorkspaceExclusionReason explains why a repository or path is hidden from
@@ -42,12 +42,14 @@ var hiddenWorkspaceRoots = map[string]WorkspaceExclusionReason{
 	"doctor":          WorkspaceExcludedSystemNamespace,
 	"guardian":        WorkspaceExcludedSystemNamespace,
 	"guardian-system": WorkspaceExcludedSystemNamespace,
+	"atlas":           WorkspaceExcludedSystemNamespace,
 }
 
 var reservedWorkspaceRoots = map[string]WorkspaceExclusionReason{
 	"doctor":          WorkspaceExcludedSystemNamespace,
 	"guardian":        WorkspaceExcludedSystemNamespace,
 	"guardian-system": WorkspaceExcludedSystemNamespace,
+	"atlas":           WorkspaceExcludedSystemNamespace,
 }
 
 var excludedWorkspaceRoots = map[string]WorkspaceExclusionReason{
@@ -55,6 +57,7 @@ var excludedWorkspaceRoots = map[string]WorkspaceExclusionReason{
 	"doctor":          WorkspaceExcludedSystemNamespace,
 	"guardian":        WorkspaceExcludedSystemNamespace,
 	"guardian-system": WorkspaceExcludedSystemNamespace,
+	"atlas":           WorkspaceExcludedSystemNamespace,
 }
 
 // WorkspaceManifestEntry describes a repository and whether it participates in

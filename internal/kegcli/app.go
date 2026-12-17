@@ -38,10 +38,24 @@ func Run(args []string, out, errOut io.Writer) error {
 	}
 	cmd := rest[0]
 	cmdArgs := rest[1:]
+	if cmd == "help" || cmd == "--help" || cmd == "-h" {
+		if len(cmdArgs) == 0 {
+			printUsage(out)
+			return nil
+		}
+		if len(cmdArgs) > 1 {
+			return usageErrorf("usage: keg help [command]")
+		}
+		return printCommandHelp(out, cmdArgs[0])
+	}
+	if hasHelpFlag(cmdArgs) {
+		topic := cmd
+		if cmd == "op" && len(cmdArgs) > 0 && cmdArgs[0] == "log" {
+			topic = "oplog"
+		}
+		return printCommandHelp(out, topic)
+	}
 	switch cmd {
-	case "help", "--help", "-h":
-		printUsage(out)
-		return nil
 	case "version", "--version", "-v":
 		fmt.Fprintf(out, "keg %s\n", Version)
 		return nil
@@ -94,18 +108,30 @@ func Run(args []string, out, errOut io.Writer) error {
 	case "undo":
 		return runUndo(opts, cmdArgs, out, errOut)
 	case "oplog":
+		if len(cmdArgs) > 0 && cmdArgs[0] == "prune" {
+			return runOpPrune(opts, cmdArgs[1:], out, errOut)
+		}
 		return runOpLog(opts, cmdArgs, out, errOut)
 	case "op":
 		if len(cmdArgs) > 0 && cmdArgs[0] == "log" {
 			return runOpLog(opts, cmdArgs[1:], out, errOut)
 		}
-		return usageErrorf("usage: keg op log")
+		if len(cmdArgs) > 0 && cmdArgs[0] == "prune" {
+			return runOpPrune(opts, cmdArgs[1:], out, errOut)
+		}
+		return usageErrorf("usage: keg op log | keg op prune [--keep N]")
 	case "branch":
 		return runBranch(opts, cmdArgs, out, errOut)
 	case "switch", "checkout":
 		return runSwitch(opts, cmdArgs, out, errOut)
 	case "shelve":
 		return runShelve(opts, cmdArgs, out, errOut)
+	case "gc":
+		return runGC(opts, cmdArgs, out, errOut)
+	case "completion":
+		return runCompletion(cmdArgs, out, errOut)
+	case "monofs":
+		return runMonofs(opts, cmdArgs, out, errOut)
 	case "unshelve":
 		return runUnshelve(opts, cmdArgs, out, errOut)
 	case "refs":
@@ -118,6 +144,8 @@ func Run(args []string, out, errOut io.Writer) error {
 		return runBlame(opts, cmdArgs, out, errOut)
 	case "conflicts":
 		return runConflicts(opts, cmdArgs, out, errOut)
+	case "resolve":
+		return runResolve(opts, cmdArgs, out, errOut)
 	case "discard":
 		return runDiscard(opts, cmdArgs, out, errOut)
 	default:
@@ -189,65 +217,4 @@ func ExitCode(err error) int {
 		return 2
 	}
 	return 1
-}
-
-func printUsage(w io.Writer) {
-	fmt.Fprint(w, `keg - a comfortable VCS for MonoFS
-
-Usage:
-  keg [--mount <path>] [--socket <path>] [-C <dir>] <command> [args]
-
-Getting started:
-  login          Sign in with SSO and store refreshable credentials
-  init <path>    Initialize and mount your MonoFS workspace at <path>
-  clone <url>    Ingest/select a repository and create a shortcut directory
-  unmount        Stop a keg-managed mount
-  mounts         List keg-managed mounts
-  logout         Remove stored credentials
-
-Daily workflow:
-  status         Show session status and changed files
-  summary        Alias for status
-  diff [path]    Show pending source changes (--deps, --staged)
-  add <paths>    Stage source changes for the next commit
-  rm <paths>     Remove paths and stage the deletion
-  mv <src> <dst> Move/rename a path and stage the change
-  restore [path] Discard local changes for paths (--staged to unstage)
-  unstage [path] Remove staged entries without discarding changes
-  commit         Create a local commit (auto-stages changes by default)
-  commit --amend Amend the latest unpushed local commit
-  undo           Undo the most recent local operation
-  op log         Show the undoable operation log
-  log            Show local commit history (--upstream, -n N, --oneline)
-  show <id>      Show local commit details
-  pull           Refresh the workspace from upstream
-  push           Publish pending local commits upstream
-  branch         List/create/switch/delete logical branches
-  switch         Switch lightweight branch (alias: checkout)
-  shelve         Save local changes aside and clean the working tree
-  unshelve       Restore shelved changes
-  discard        Abandon all local changes
-  conflicts      List unresolved merge conflicts
-  refs           Show tracked refs for mounted repositories
-  remote -v      Show monofs and backend repository paths
-  tags           List upstream tags (--repo <display-path>)
-  blame <path>   Show line-level authorship for a file
-  start          Start a write session explicitly
-
-Global flags:
-  --mount <path>   Select a keg mount explicitly
-  --socket <path>  Talk to a specific session socket
-  -C <dir>         Run as if started in <dir>
-
-Environment:
-  KEG_CONFIG_DIR          Config/registry directory (default ~/.config/keg)
-  KEG_STATE_DIR           Per-mount runtime state root
-  KEG_SOCKET              Session socket override
-  KEG_MOUNT               Reserved; use --mount
-  KEG_CLIENT_BINARY       monofs-client path used by 'keg init'
-  KEG_OIDC_ISSUER         OIDC issuer for login
-  KEG_OIDC_CLIENT_ID      OIDC client ID for login
-  KEG_OIDC_CLIENT_SECRET  OIDC client secret (if confidential client)
-  MONOFS_TOKEN            Break-glass bearer token
-`)
 }

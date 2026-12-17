@@ -194,6 +194,7 @@ type SessionRequest struct {
 	ShelfName               string   `json:"shelf_name,omitempty"`
 	CommitID                string   `json:"commit_id,omitempty"`
 	Target                  string   `json:"target,omitempty"`
+	Side                    string   `json:"side,omitempty"`
 }
 
 // SessionResponse is sent to CLI
@@ -231,6 +232,7 @@ type SessionResponse struct {
 	Entries           []FileStat          `json:"entries,omitempty"`
 	OperationList     []KegOperationInfo  `json:"operation_list,omitempty"`
 	ShowData          *KegShowData        `json:"show_data,omitempty"`
+	ShelfList         []KegShelfInfo      `json:"shelf_list,omitempty"`
 }
 
 // UpstreamLogInfo is one commit in an upstream branch's history.
@@ -364,6 +366,14 @@ type KegShowOperation struct {
 	Path   string `json:"path"`
 	Mode   uint32 `json:"mode,omitempty"`
 	Target string `json:"target,omitempty"`
+}
+
+// KegShelfInfo is a compact shelf listing entry.
+type KegShelfInfo struct {
+	ID        string `json:"id"`
+	Name      string `json:"name,omitempty"`
+	CreatedAt string `json:"created_at,omitempty"`
+	FileCount int    `json:"file_count,omitempty"`
 }
 
 // KegOperationInfo is a compact operation-log entry.
@@ -587,11 +597,22 @@ func (h *SessionSocketHandler) buildActions() map[string]sessionAction {
 			return h.runKegOp("amend", true, func() SessionResponse { return h.handleKegAmend(*req) })
 		},
 		"oplog": func(*SessionRequest) SessionResponse { return h.handleKegOpLog() },
-		"undo":  func(*SessionRequest) SessionResponse { return h.handleKegUndo() },
-		"show":  func(req *SessionRequest) SessionResponse { return h.handleKegShow(req.CommitID) },
+		"resolve": func(req *SessionRequest) SessionResponse {
+			return h.runKegOp("resolve", false, func() SessionResponse {
+				return h.handleKegResolve(req.Paths, req.Side, req.Staged)
+			})
+		},
+		"oplog-prune": func(req *SessionRequest) SessionResponse { return h.handleKegOpPrune(req.Limit) },
+		"undo":        func(*SessionRequest) SessionResponse { return h.handleKegUndo() },
+		"show":        func(req *SessionRequest) SessionResponse { return h.handleKegShow(req.CommitID) },
 		"shelve": func(req *SessionRequest) SessionResponse {
 			return h.runKegOp("shelve", false, func() SessionResponse { return h.handleKegShelve(req.ShelfName) })
 		},
+		"shelve-list": func(*SessionRequest) SessionResponse { return h.handleKegShelveList() },
+		"shelve-delete": func(req *SessionRequest) SessionResponse {
+			return h.runKegOp("shelve-delete", false, func() SessionResponse { return h.handleKegShelveDelete(req.ShelfName) })
+		},
+		"gc": func(*SessionRequest) SessionResponse { return h.handleKegGC() },
 		"unshelve": func(req *SessionRequest) SessionResponse {
 			return h.runKegOp("unshelve", false, func() SessionResponse { return h.handleKegUnshelve(req.ShelfName) })
 		},
@@ -1002,6 +1023,8 @@ func (h *SessionSocketHandler) handleBranch(req SessionRequest) SessionResponse 
 		return h.runKegOp("branch-create", false, func() SessionResponse { return h.handleKegSwitchCreate(req.BranchName) })
 	case "keg-delete":
 		return h.runKegOp("branch-delete", true, func() SessionResponse { return h.handleKegBranchDelete(req.BranchName, req.Force) })
+	case "keg-rename":
+		return h.runKegOp("branch-rename", true, func() SessionResponse { return h.handleKegBranchRename(req.BranchName, req.Target) })
 	default:
 		return SessionResponse{Success: false, Error: fmt.Sprintf("unknown branch operation: %s", branchOp)}
 	}
@@ -1163,6 +1186,7 @@ func (h *SessionSocketHandler) handleCommit(req SessionRequest) SessionResponse 
 		AuthorEmail:             req.AuthorEmail,
 		RequestedBranchStrategy: req.RequestedBranchStrategy,
 		PathPrefix:              req.PathPrefix,
+		PathPrefixes:            req.Paths,
 	})
 	if err != nil {
 		return SessionResponse{
@@ -1499,17 +1523,30 @@ func (h *SessionSocketHandler) handlePull() SessionResponse {
 	currentRaw, _, _ := h.sessionMgr.GetCurrentLogicalBranch()
 	currentBranchName := kegBranchDisplayName(currentRaw)
 
-	repos, err := h.collectPullRepositories(h.ctx)
+	allRepos, err := h.collectPullRepositories(h.ctx)
 	if err != nil {
 		return SessionResponse{
 			Success: false,
 			Error:   err.Error(),
 		}
 	}
+	repos := make([]monoclient.WorkspaceRepository, 0, len(allRepos))
+	skippedNonRefreshable := 0
+	for _, repo := range allRepos {
+		if strings.TrimSpace(repo.Source) == "" || strings.TrimSpace(repo.Ref) == "" || strings.TrimSpace(repo.CommitHash) == "" {
+			skippedNonRefreshable++
+			continue
+		}
+		repos = append(repos, repo)
+	}
 	if len(repos) == 0 {
+		msg := "No workspace repositories to refresh"
+		if skippedNonRefreshable > 0 {
+			msg += fmt.Sprintf(" (skipped %d non-refreshable repository(ies))", skippedNonRefreshable)
+		}
 		return SessionResponse{
 			Success: true,
-			Message: "No workspace repositories to refresh",
+			Message: msg,
 		}
 	}
 
@@ -1525,6 +1562,9 @@ func (h *SessionSocketHandler) handlePull() SessionResponse {
 	}
 
 	message := formatWorkspacePullMessage(result)
+	if skippedNonRefreshable > 0 {
+		message += fmt.Sprintf("; skipped %d non-refreshable repository(ies)", skippedNonRefreshable)
+	}
 	if len(captures) > 0 {
 		summary := h.applyPullMerge(h.ctx, captures)
 		if mergeMsg := summary.message(); mergeMsg != "" {

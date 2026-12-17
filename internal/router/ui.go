@@ -1529,7 +1529,7 @@ func (r *Router) handleFileContent(w http.ResponseWriter, req *http.Request) {
 	// Access policy: hide repositories the caller may not read.
 	callerID, _ := authz.IdentityFromContext(req.Context())
 	var visible bool
-	if strings.HasPrefix(displayPath, "guardian/") || displayPath == "guardian-system" {
+	if strings.HasPrefix(displayPath, "guardian/") || displayPath == "guardian-system" || displayPath == "atlas" {
 		visible = r.canReadGuardianRepo(callerID, displayPath)
 	} else {
 		visible = r.canReadDisplayPath(callerID, displayPath)

@@ -372,3 +372,103 @@ func TestCloneMissingRepoIngestsAndReloads(t *testing.T) {
 	}
 	_ = context.Background()
 }
+
+func TestCloneInsideMountReportsExistingPath(t *testing.T) {
+	setupCommandsEnv(t)
+	mountDir := filepath.Join(t.TempDir(), "mnt")
+	if err := os.MkdirAll(filepath.Join(mountDir, "github.com", "acme", "repo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	server := startFakeSessionServer(t, func(req sessionapi.SessionRequest) sessionapi.SessionResponse {
+		if req.Action == "refs" {
+			return sessionapi.SessionResponse{Success: true, WorkspaceRefs: []sessionapi.WorkspaceRef{
+				{DisplayPath: "github.com/acme/repo", Ref: "main", CommitHash: "abc", Source: "https://github.com/acme/repo.git"},
+			}}
+		}
+		return sessionapi.SessionResponse{Success: true}
+	})
+	registerFakeMount(t, server.socket, mountDir)
+	var out, errOut bytes.Buffer
+	if err := Run([]string{"-C", mountDir, "clone", "https://github.com/acme/repo"}, &out, &errOut); err != nil {
+		t.Fatalf("clone in mount: %v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "already available at") {
+		t.Fatalf("clone output = %s", out.String())
+	}
+	if _, err := os.Lstat(filepath.Join(mountDir, "repo")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected symlink created inside mount: %v", err)
+	}
+}
+
+func TestCommitWithExplicitPathsAndEditorHelpers(t *testing.T) {
+	setupCommandsEnv(t)
+	mountDir := filepath.Join(t.TempDir(), "mnt")
+	for _, d := range []string{"github.com/acme/a", "github.com/acme/b"} {
+		if err := os.MkdirAll(filepath.Join(mountDir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var addReq, commitReq *sessionapi.SessionRequest
+	server := startFakeSessionServer(t, func(req sessionapi.SessionRequest) sessionapi.SessionResponse {
+		r := req
+		switch req.Action {
+		case "add":
+			addReq = &r
+			return sessionapi.SessionResponse{Success: true, StagedChanges: len(req.Paths)}
+		case "commit":
+			commitReq = &r
+			return sessionapi.SessionResponse{Success: true, Message: "created local commit"}
+		default:
+			return sessionapi.SessionResponse{Success: true}
+		}
+	})
+	registerFakeMount(t, server.socket, mountDir)
+	var out, errOut bytes.Buffer
+	if err := Run([]string{"-C", mountDir, "commit", "github.com/acme/a/a.go", "github.com/acme/b/b.go", "-m", "multi"}, &out, &errOut); err != nil {
+		t.Fatalf("commit paths: %v\n%s", err, out.String())
+	}
+	if addReq == nil || len(addReq.Paths) != 2 {
+		t.Fatalf("add request = %+v", addReq)
+	}
+	if commitReq == nil || len(commitReq.Paths) != 2 || commitReq.PathPrefix != "" {
+		t.Fatalf("commit request = %+v", commitReq)
+	}
+	if got := stripCommitComments("\n# comment\nhello\nworld\n# tail\n"); got != "hello\nworld" {
+		t.Fatalf("stripCommitComments = %q", got)
+	}
+	if got := stripCommitComments("# only comments\n"); got != "" {
+		t.Fatalf("strip comments empty = %q", got)
+	}
+}
+
+func TestResolveCommandSendsSide(t *testing.T) {
+	setupCommandsEnv(t)
+	mountDir := filepath.Join(t.TempDir(), "mnt")
+	repoDir := filepath.Join(mountDir, "github.com", "acme", "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var resolveReq *sessionapi.SessionRequest
+	server := startFakeSessionServer(t, func(req sessionapi.SessionRequest) sessionapi.SessionResponse {
+		if req.Action == "resolve" {
+			r := req
+			resolveReq = &r
+			return sessionapi.SessionResponse{Success: true, Message: "resolved 1 conflict(s) using ours"}
+		}
+		return sessionapi.SessionResponse{Success: true}
+	})
+	registerFakeMount(t, server.socket, mountDir)
+	var out, errOut bytes.Buffer
+	if err := Run([]string{"-C", repoDir, "resolve", "--ours", "file.go", "--no-stage"}, &out, &errOut); err != nil {
+		t.Fatalf("resolve: %v\n%s", err, out.String())
+	}
+	if resolveReq == nil || resolveReq.Side != "ours" || resolveReq.Staged || len(resolveReq.Paths) != 1 || resolveReq.Paths[0] != "github.com/acme/repo/file.go" {
+		t.Fatalf("resolve request = %+v", resolveReq)
+	}
+	if !strings.Contains(out.String(), "resolved 1 conflict") {
+		t.Fatalf("resolve output = %s", out.String())
+	}
+	if err := Run([]string{"-C", repoDir, "resolve", "file.go"}, &bytes.Buffer{}, &errOut); err == nil || !strings.Contains(err.Error(), "--ours") {
+		t.Fatalf("expected missing side error, got %v", err)
+	}
+}

@@ -307,7 +307,7 @@ func PolicyAllowsPath(p *policy.Policy, id authz.Identity, fullPath string) bool
 		return true
 	}
 	switch {
-	case displayPath == "guardian-system":
+	case displayPath == "guardian-system", displayPath == "atlas":
 		return p.IsAdmin(id)
 	case strings.HasPrefix(displayPath, "guardian/"):
 		partition := strings.TrimPrefix(displayPath, "guardian/")

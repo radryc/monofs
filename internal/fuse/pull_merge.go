@@ -27,7 +27,7 @@ func (s *pullMergeSummary) message() string {
 	}
 	msg := fmt.Sprintf("merge: %d merged, %d kept, %d dropped", s.Merged, s.Kept, s.Dropped)
 	if s.Conflicted > 0 {
-		msg += fmt.Sprintf(", %d CONFLICTED (run 'monofs-session conflicts')", s.Conflicted)
+		msg += fmt.Sprintf(", %d CONFLICTED (run 'keg conflicts')", s.Conflicted)
 	}
 	return msg
 }
@@ -143,7 +143,8 @@ func (h *SessionSocketHandler) mergeCreate(ctx context.Context, capture pullCapt
 	merged, conflicts := Merge3(nil, capture.ours, theirs)
 	h.writeMergedContent(capture.change.Path, capture.change.LocalPath, merged)
 	if conflicts > 0 {
-		h.recordConflict(capture.change.Path, "both sides created the file", summary)
+		h.recordConflictSides(capture.change.Path, "both sides created the file",
+			true, capture.ours, true, theirs, false, nil, summary)
 		return
 	}
 	summary.Merged++
@@ -161,7 +162,8 @@ func (h *SessionSocketHandler) mergeModify(ctx context.Context, capture pullCapt
 	if theirsErr != nil {
 		// Upstream deleted the file while it was modified locally.
 		// Keep the local modification and flag the conflict.
-		h.recordConflict(capture.change.Path, "local modify vs upstream delete", summary)
+		h.recordConflictSides(capture.change.Path, "local modify vs upstream delete",
+			true, capture.ours, false, nil, capture.hasBase, capture.base, summary)
 		return
 	}
 
@@ -177,7 +179,8 @@ func (h *SessionSocketHandler) mergeModify(ctx context.Context, capture pullCapt
 		merged, conflicts := Merge3(capture.base, capture.ours, theirs)
 		h.writeMergedContent(capture.change.Path, capture.change.LocalPath, merged)
 		if conflicts > 0 {
-			h.recordConflict(capture.change.Path, "both sides modified", summary)
+			h.recordConflictSides(capture.change.Path, "both sides modified",
+				true, capture.ours, true, theirs, capture.hasBase, capture.base, summary)
 			return
 		}
 		summary.Merged++
@@ -205,7 +208,8 @@ func (h *SessionSocketHandler) mergeDelete(ctx context.Context, capture pullCapt
 		resolved, err := h.sessionMgr.GetLocalPath(capture.change.Path)
 		if err != nil {
 			h.logger.Error("pull merge: resolve local path failed", "path", capture.change.Path, "error", err)
-			h.recordConflict(capture.change.Path, "local delete vs upstream modify", summary)
+			h.recordConflictSides(capture.change.Path, "local delete vs upstream modify",
+				false, nil, true, theirs, capture.hasBase, capture.base, summary)
 			return
 		}
 		localPath = resolved
@@ -214,7 +218,8 @@ func (h *SessionSocketHandler) mergeDelete(ctx context.Context, capture pullCapt
 		h.logger.Error("pull merge: unmark deleted failed", "path", capture.change.Path, "error", err)
 	}
 	h.writeMergedContent(capture.change.Path, localPath, theirs)
-	h.recordConflict(capture.change.Path, "local delete vs upstream modify", summary)
+	h.recordConflictSides(capture.change.Path, "local delete vs upstream modify",
+		false, nil, true, theirs, capture.hasBase, capture.base, summary)
 }
 
 // readBackendContent reads original content from the cluster backend.
@@ -268,11 +273,18 @@ func (h *SessionSocketHandler) writeMergedContent(monofsPath, localPath string, 
 	}
 }
 
-func (h *SessionSocketHandler) recordConflict(path, reason string, summary *pullMergeSummary) {
+func (h *SessionSocketHandler) recordConflictSides(path, reason string, oursExists bool, ours []byte, theirsExists bool, theirs []byte, baseExists bool, base []byte, summary *pullMergeSummary) {
 	conflict := SessionConflict{
-		Path:      path,
-		Reason:    reason,
-		CreatedAt: time.Now().UTC(),
+		Path:          path,
+		Reason:        reason,
+		CreatedAt:     time.Now().UTC(),
+		SidesCaptured: true,
+		OursExists:    oursExists,
+		OursContent:   append([]byte(nil), ours...),
+		TheirsExists:  theirsExists,
+		TheirsContent: append([]byte(nil), theirs...),
+		BaseExists:    baseExists,
+		BaseContent:   append([]byte(nil), base...),
 	}
 	summary.Conflicted++
 	summary.Conflicts = append(summary.Conflicts, conflict)

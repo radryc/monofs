@@ -462,3 +462,205 @@ func TestKegStatusAndCommitScopedByPath(t *testing.T) {
 	// Invalidation over a real path must not panic.
 	handler.invalidateKegPaths([]string{repoA, repoB})
 }
+
+func TestKegBranchSwitchWithUncommittedBranchDelta(t *testing.T) {
+	handler, sessionMgr := newVirtualMonorepoSessionHandler(t)
+	const path = "github.com/acme/monofs/work.go"
+	writeTrackedSessionFile(t, sessionMgr, path, "local working change\n", ChangeModify)
+
+	// Create a branch from uncommitted working state; switching to it must work
+	// and switching back must not mistake the branch's own delta for dirty work.
+	if r := socketAction(t, handler, "branch", SessionRequest{BranchOp: "keg-create", BranchName: "feature"}); !r.Success {
+		t.Fatalf("branch create: %s", r.Error)
+	}
+	if r := socketAction(t, handler, "branch", SessionRequest{BranchOp: "keg-switch", BranchName: "feature"}); !r.Success {
+		t.Fatalf("switch feature: %s", r.Error)
+	}
+	if r := socketAction(t, handler, "branch", SessionRequest{BranchOp: "keg-switch", BranchName: "main"}); !r.Success {
+		t.Fatalf("switch back main: %s", r.Error)
+	}
+	if r := socketAction(t, handler, "branch", SessionRequest{BranchOp: "keg-switch", BranchName: "feature"}); !r.Success {
+		t.Fatalf("switch feature again: %s", r.Error)
+	}
+	local, _ := sessionMgr.GetLocalPath(path)
+	if content, err := os.ReadFile(local); err != nil || string(content) != "local working change\n" {
+		t.Fatalf("content after switches = %q err=%v", string(content), err)
+	}
+}
+
+func TestKegShelveListDeleteAndGC(t *testing.T) {
+	handler, sessionMgr := newVirtualMonorepoSessionHandler(t)
+	const path = "github.com/acme/monofs/keep.go"
+	writeTrackedSessionFile(t, sessionMgr, path, "keep me\n", ChangeCreate)
+	if r := socketAction(t, handler, "shelve", SessionRequest{ShelfName: "keep"}); !r.Success {
+		t.Fatalf("shelve: %s", r.Error)
+	}
+	shelves, err := sessionMgr.ListKegShelves()
+	if err != nil || len(shelves) != 1 {
+		t.Fatalf("shelves = %+v err=%v", shelves, err)
+	}
+	keepHash := shelves[0].Snapshot.Files[path].BlobHash
+	if keepHash == "" {
+		t.Fatal("expected shelf blob hash")
+	}
+	orphanHash, err := sessionMgr.StoreKegBlob([]byte("orphan content"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	listResp := socketAction(t, handler, "shelve-list", SessionRequest{})
+	if !listResp.Success || len(listResp.ShelfList) != 1 || listResp.ShelfList[0].Name != "keep" {
+		t.Fatalf("shelve-list = %+v", listResp)
+	}
+
+	gcResp := socketAction(t, handler, "gc", SessionRequest{})
+	if !gcResp.Success {
+		t.Fatalf("gc: %s", gcResp.Error)
+	}
+	if _, err := sessionMgr.ReadKegBlob(orphanHash); err == nil {
+		t.Fatal("expected orphan blob removed by gc")
+	}
+	if _, err := sessionMgr.ReadKegBlob(keepHash); err != nil {
+		t.Fatalf("referenced shelf blob removed by gc: %v", err)
+	}
+
+	delResp := socketAction(t, handler, "shelve-delete", SessionRequest{ShelfName: "keep"})
+	if !delResp.Success {
+		t.Fatalf("shelve-delete: %s", delResp.Error)
+	}
+	if listResp := socketAction(t, handler, "shelve-list", SessionRequest{}); len(listResp.ShelfList) != 0 {
+		t.Fatalf("shelves after delete = %+v", listResp.ShelfList)
+	}
+	// Undo restores the deleted shelf record.
+	if r := socketAction(t, handler, "undo", SessionRequest{}); !r.Success {
+		t.Fatalf("undo shelve-delete: %s", r.Error)
+	}
+	if listResp := socketAction(t, handler, "shelve-list", SessionRequest{}); len(listResp.ShelfList) != 1 {
+		t.Fatalf("shelves after undo delete = %+v", listResp.ShelfList)
+	}
+}
+
+func TestKegOpPruneKeepsRecentAndGCs(t *testing.T) {
+	handler, sessionMgr := newVirtualMonorepoSessionHandler(t)
+	const path = "github.com/acme/monofs/p.go"
+	writeTrackedSessionFile(t, sessionMgr, path, "package main\n", ChangeCreate)
+	if r := socketAction(t, handler, "add", SessionRequest{Paths: []string{path}}); !r.Success {
+		t.Fatalf("add: %s", r.Error)
+	}
+	if r := socketAction(t, handler, "unstage", SessionRequest{Paths: []string{path}}); !r.Success {
+		t.Fatalf("unstage: %s", r.Error)
+	}
+	if r := socketAction(t, handler, "restore", SessionRequest{Paths: []string{path}}); !r.Success {
+		t.Fatalf("restore: %s", r.Error)
+	}
+	ops, err := sessionMgr.ListKegOperations()
+	if err != nil || len(ops) < 3 {
+		t.Fatalf("ops before prune = %d err=%v", len(ops), err)
+	}
+	resp := socketAction(t, handler, "oplog-prune", SessionRequest{Limit: 1})
+	if !resp.Success {
+		t.Fatalf("oplog-prune: %s", resp.Error)
+	}
+	ops, err = sessionMgr.ListKegOperations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ops) != 1 {
+		t.Fatalf("ops after prune = %d, want 1", len(ops))
+	}
+	// The most recent operation (restore) remains undoable.
+	if r := socketAction(t, handler, "undo", SessionRequest{}); !r.Success {
+		t.Fatalf("undo after prune: %s", r.Error)
+	}
+	if !sessionMgr.HasLocalOverride(path) {
+		t.Fatal("expected undo of kept restore operation to restore file")
+	}
+}
+
+func TestKegBranchSwitchPreviousAndRename(t *testing.T) {
+	handler, sessionMgr := newVirtualMonorepoSessionHandler(t)
+	const path = "github.com/acme/monofs/prev.go"
+	writeTrackedSessionFile(t, sessionMgr, path, "package main\n", ChangeCreate)
+
+	if r := socketAction(t, handler, "branch", SessionRequest{BranchOp: "keg-create", BranchName: "feature"}); !r.Success {
+		t.Fatalf("branch create: %s", r.Error)
+	}
+	if r := socketAction(t, handler, "branch", SessionRequest{BranchOp: "keg-switch", BranchName: "feature"}); !r.Success {
+		t.Fatalf("switch feature: %s", r.Error)
+	}
+	if r := socketAction(t, handler, "branch", SessionRequest{BranchOp: "keg-switch", BranchName: "-"}); !r.Success {
+		t.Fatalf("switch -: %s", r.Error)
+	}
+	cur, _, _ := sessionMgr.GetCurrentLogicalBranch()
+	if kegBranchDisplayName(cur) != "main" {
+		t.Fatalf("after switch - current = %q, want main", cur)
+	}
+	if r := socketAction(t, handler, "branch", SessionRequest{BranchOp: "keg-switch", BranchName: "-"}); !r.Success {
+		t.Fatalf("switch - again: %s", r.Error)
+	}
+	cur, _, _ = sessionMgr.GetCurrentLogicalBranch()
+	if cur != "feature" {
+		t.Fatalf("after second switch - current = %q, want feature", cur)
+	}
+
+	// Rename a non-current branch and undo it.
+	if r := socketAction(t, handler, "branch", SessionRequest{BranchOp: "keg-switch", BranchName: "main"}); !r.Success {
+		t.Fatalf("switch main: %s", r.Error)
+	}
+	if r := socketAction(t, handler, "branch", SessionRequest{BranchOp: "keg-rename", BranchName: "feature", Target: "renamed"}); !r.Success {
+		t.Fatalf("rename branch: %s", r.Error)
+	}
+	if _, found, _ := sessionMgr.GetKegBranch("feature"); found {
+		t.Fatal("old branch record still present after rename")
+	}
+	if _, found, _ := sessionMgr.GetKegBranch("renamed"); !found {
+		t.Fatal("renamed branch record missing")
+	}
+	if r := socketAction(t, handler, "undo", SessionRequest{}); !r.Success {
+		t.Fatalf("undo rename: %s", r.Error)
+	}
+	if _, found, _ := sessionMgr.GetKegBranch("feature"); !found {
+		t.Fatal("undo rename did not restore old branch record")
+	}
+	if _, found, _ := sessionMgr.GetKegBranch("renamed"); found {
+		t.Fatal("undo rename left renamed branch record")
+	}
+}
+
+func TestKegCommitMultiplePaths(t *testing.T) {
+	handler, sessionMgr := newVirtualMonorepoSessionHandler(t)
+	const pathA = "github.com/acme/monofs/a.go"
+	const pathB = "github.com/acme/guardian/b.go"
+	const pathC = "github.com/acme/doctor/c.go"
+	for _, p := range []string{pathA, pathB, pathC} {
+		writeTrackedSessionFile(t, sessionMgr, p, "package main\n", ChangeCreate)
+	}
+	if r := socketAction(t, handler, "add", SessionRequest{Paths: []string{pathA, pathB, pathC}}); !r.Success {
+		t.Fatalf("add: %s", r.Error)
+	}
+	handler.commitMgr = NewCommitManager(sessionMgr, &mockClient{workspaceRepos: testWorkspaceRepositories()}, testLogger())
+	handler.commitMgr.SetWorkspaceManifest(handler.rootNode.WorkspaceManifest())
+	handler.commitMgr.SetPrincipalID("principal-test")
+	r := socketAction(t, handler, "commit", SessionRequest{
+		LogicalCommitMessage: "multi path",
+		Paths:                []string{"github.com/acme/monofs", "github.com/acme/doctor"},
+	})
+	if !r.Success {
+		t.Fatalf("multi-path commit: %s", r.Error)
+	}
+	commits, _ := sessionMgr.ListLocalVirtualCommits()
+	if len(commits) != 1 {
+		t.Fatalf("commits = %d, want 1", len(commits))
+	}
+	totalOps := 0
+	for _, repo := range commits[0].Repositories {
+		totalOps += len(repo.Operations)
+	}
+	if totalOps != 2 {
+		t.Fatalf("commit ops = %d, want 2 (%+v)", totalOps, commits[0].Repositories)
+	}
+	staged, _ := sessionMgr.ListStagedEntries()
+	if len(staged) != 1 || staged[0].Path != pathB {
+		t.Fatalf("remaining staged = %+v, want guardian path", staged)
+	}
+}

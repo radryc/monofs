@@ -54,11 +54,11 @@ func (cm *CommitManager) AmendLocalCommit(ctx context.Context, opts CommitOption
 	if err != nil {
 		return nil, fmt.Errorf("list staged entries: %w", err)
 	}
-	scope := strings.Trim(strings.TrimSpace(opts.PathPrefix), "/")
-	if scope != "" {
+	scoped := commitHasPathScope(opts)
+	if scoped {
 		filtered := stagedEntries[:0]
 		for _, entry := range stagedEntries {
-			if requestedPathMatchesChange(scope, entry.Path) {
+			if commitPathInScope(opts, entry.Path) {
 				filtered = append(filtered, entry)
 			}
 		}
@@ -98,7 +98,7 @@ func (cm *CommitManager) AmendLocalCommit(ctx context.Context, opts CommitOption
 		if err := cm.advanceOverlayBaseline(stagedEntries); err != nil {
 			return nil, err
 		}
-		if scope != "" {
+		if scoped {
 			for _, entry := range stagedEntries {
 				if err := cm.sessionMgr.DeleteStagedEntry(entry.Path); err != nil {
 					return nil, fmt.Errorf("clear staged entry %s: %w", entry.Path, err)

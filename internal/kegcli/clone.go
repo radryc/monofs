@@ -170,6 +170,25 @@ func runClone(opts globalOptions, args []string, out, errOut io.Writer) error {
 	if err != nil {
 		return err
 	}
+	mountRoot := CanonicalPath(ctx.MountRoot)
+	cleanTarget := CanonicalPath(target)
+	insideMount := cleanTarget == mountRoot || strings.HasPrefix(cleanTarget, mountRoot+string(filepath.Separator))
+	if insideMount {
+		// The virtual monorepo already exposes the repository at its display
+		// path. The workspace root and repository roots are read-only for
+		// symlink creation, so report the canonical workspace path instead of
+		// trying to create a shortcut inside the mount.
+		if cleanTarget != CanonicalPath(repoPath) {
+			fmt.Fprintf(out, "Cloned %s\n", displayPath)
+			fmt.Fprintf(out, "  already available at %s\n", repoPath)
+			fmt.Fprintf(out, "  (cannot create a shortcut at %s: workspace root is read-only)\n", target)
+		} else {
+			fmt.Fprintf(out, "Cloned %s\n", displayPath)
+			fmt.Fprintf(out, "  %s\n", repoPath)
+		}
+		fmt.Fprintf(out, "Next: cd %s && keg status\n", repoPath)
+		return nil
+	}
 	if _, statErr := os.Lstat(target); statErr == nil {
 		return fmt.Errorf("destination %q already exists", target)
 	}

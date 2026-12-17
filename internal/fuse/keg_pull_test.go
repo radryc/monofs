@@ -95,6 +95,10 @@ func TestKegPullMergesBranchesAndUpdatesBases(t *testing.T) {
 	if len(conflictBranch.Snapshot.Conflicts) != 1 || conflictBranch.Snapshot.Conflicts[0].Path != basePath {
 		t.Fatalf("conflict branch conflicts = %+v", conflictBranch.Snapshot.Conflicts)
 	}
+	bc := conflictBranch.Snapshot.Conflicts[0]
+	if !bc.SidesCaptured || string(bc.OursContent) != "line1\nline2\nCONFLICT3\n" || string(bc.TheirsContent) != "line1\nline2\nUPSTREAM3\n" || !bc.BaseExists || string(bc.BaseContent) != "line1\nline2\nline3\n" {
+		t.Fatalf("branch conflict sides = %+v", bc)
+	}
 	mergedConflict, err := sessionMgr.ReadKegBlob(conflictBranch.Snapshot.Files[basePath].BlobHash)
 	if err != nil {
 		t.Fatalf("read conflict blob: %v", err)
@@ -177,5 +181,33 @@ func TestKegUndoRestoresBranchAndShelfRecords(t *testing.T) {
 	}
 	if sessionMgr.HasLocalOverride(path) {
 		t.Fatal("expected working file cleared after undo unshelve")
+	}
+}
+
+func TestKegPullSkipsNonRefreshableRepositories(t *testing.T) {
+	repos := append(testWorkspaceRepositories(), monoclient.WorkspaceRepository{
+		StorageID:   "repo-snapshot",
+		DisplayPath: "snapshots/remote",
+		Source:      "http://127.0.0.1:18090",
+	})
+	handler, _ := newVirtualMonorepoSessionHandlerWithClient(t, &mockClient{workspaceRepos: repos})
+	refresher := &workspaceRefreshMock{
+		result: &monoclient.WorkspaceRefreshResult{Requested: 3, Refreshed: 3},
+	}
+	handler.SetWorkspaceRefresher(refresher)
+	resp := socketAction(t, handler, "pull", SessionRequest{})
+	if !resp.Success {
+		t.Fatalf("pull failed: %s", resp.Error)
+	}
+	if !strings.Contains(resp.Message, "skipped 1 non-refreshable") {
+		t.Fatalf("pull message = %q, want skipped notice", resp.Message)
+	}
+	if len(refresher.calls) != 1 {
+		t.Fatalf("refresh calls = %d, want 1", len(refresher.calls))
+	}
+	for _, repo := range refresher.calls[0] {
+		if repo.DisplayPath == "snapshots/remote" {
+			t.Fatal("non-refreshable repo should not be sent to workspace refresh")
+		}
 	}
 }

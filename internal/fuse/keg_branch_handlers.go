@@ -1,6 +1,7 @@
 package fuse
 
 import (
+	"bytes"
 	"fmt"
 	"sort"
 	"strings"
@@ -353,6 +354,7 @@ func (h *SessionSocketHandler) handleKegSwitchCreate(rawName string) SessionResp
 	if err := h.sessionMgr.SetCurrentLogicalBranch(name); err != nil {
 		return SessionResponse{Success: false, Error: err.Error()}
 	}
+	_ = h.sessionMgr.SetPreviousLogicalBranch(current)
 	if err := h.seedLogicalBranchMappings(name); err != nil {
 		h.logger.Warn("seed branch mappings failed", "branch", name, "error", err)
 	}
@@ -366,17 +368,14 @@ func (h *SessionSocketHandler) loadOrSeedKegBranch(name string, currentRaw strin
 	if name != kegBranchDisplayName(currentRaw) {
 		return KegBranchRecord{}, false, nil
 	}
-	// Implicit current branch (e.g. main) starts with history-only baseline.
+	// Implicit current branch (e.g. main) has no stored record yet.
 	rec := KegBranchRecord{Name: name, CreatedAt: time.Now().UTC(), Base: h.kegBaseRefs()}
 	ensureKegSnapshotMaps(&rec.Snapshot)
-	return rec, true, nil
+	return rec, false, nil
 }
 
 func (h *SessionSocketHandler) handleKegBranchSwitch(rawName string) SessionResponse {
-	name, err := normalizeLogicalBranchName(rawName)
-	if err != nil {
-		return SessionResponse{Success: false, Error: err.Error()}
-	}
+	rawName = strings.TrimSpace(rawName)
 	if !h.sessionMgr.HasActiveSession() {
 		if _, err := h.sessionMgr.StartSession(); err != nil {
 			return SessionResponse{Success: false, Error: err.Error()}
@@ -387,6 +386,20 @@ func (h *SessionSocketHandler) handleKegBranchSwitch(rawName string) SessionResp
 		return SessionResponse{Success: false, Error: err.Error()}
 	}
 	currentName := kegBranchDisplayName(currentRaw)
+	if rawName == "-" {
+		prev, found, prevErr := h.sessionMgr.GetPreviousLogicalBranch()
+		if prevErr != nil {
+			return SessionResponse{Success: false, Error: prevErr.Error()}
+		}
+		if !found || strings.TrimSpace(prev) == "" {
+			return SessionResponse{Success: false, Error: "no previous branch recorded"}
+		}
+		rawName = prev
+	}
+	name, err := normalizeLogicalBranchName(rawName)
+	if err != nil {
+		return SessionResponse{Success: false, Error: err.Error()}
+	}
 	if name == currentName {
 		return SessionResponse{Success: true, CurrentBranch: currentRaw, Message: fmt.Sprintf("already on branch %s", name)}
 	}
@@ -415,23 +428,60 @@ func (h *SessionSocketHandler) handleKegBranchSwitch(rawName string) SessionResp
 		oldRec = KegBranchRecord{Name: currentName, CreatedAt: time.Now().UTC(), Base: h.kegBaseRefs()}
 		ensureKegSnapshotMaps(&oldRec.Snapshot)
 	}
-	dirty := kegSnapshotDirtyPaths(working)
+	ensureKegSnapshotMaps(&oldRec.Snapshot)
+	ensureKegSnapshotMaps(&target.Snapshot)
+	// Determine paths that changed since the current branch snapshot was last
+	// saved. Branch-owned delta entries already present in oldRec are not
+	// "new" working changes and stay on this branch.
+	var newChanges map[string]struct{}
+	if oldFound {
+		newChanges = kegNewChangePaths(working, oldRec.Snapshot)
+		// Committed baseline entries are owned by this branch even if its
+		// stored snapshot predates the commit; exclude them from carry/conflict
+		// handling.
+		for p := range newChanges {
+			if kegPathBaselineOwned(working, p) {
+				delete(newChanges, p)
+			}
+		}
+	} else {
+		// Implicit current branch (e.g. an unseeded main): committed baseline
+		// files belong to this branch; only uncommitted delta entries are new
+		// working changes.
+		newChanges = kegSnapshotDirtyPaths(working)
+	}
 	oldPaths := kegSnapshotPathSet(oldRec.Snapshot)
 	targetPaths := kegSnapshotPathSet(target.Snapshot)
 	var carried map[string]struct{}
-	if len(dirty) > 0 {
-		conflictOld := intersectPathSets(dirty, oldPaths)
-		conflictTarget := intersectPathSets(dirty, targetPaths)
-		conflicts := append(conflictOld, conflictTarget...)
-		if len(conflicts) > 0 {
-			conflicts = uniqueStrings(conflicts)
+	if len(newChanges) > 0 {
+		// A new change that exists only in working state and overlaps the
+		// target branch would be overwritten by the target snapshot.
+		conflictList := intersectPathSets(newChanges, targetPaths)
+		conflictTarget := make([]string, 0, len(conflictList))
+		for _, p := range conflictList {
+			if _, owned := oldPaths[p]; owned {
+				continue
+			}
+			// If target already carries the exact same state, switching does not
+			// overwrite anything.
+			if kegPathStateEqual(working, target.Snapshot, p) {
+				continue
+			}
+			conflictTarget = append(conflictTarget, p)
+		}
+		if len(conflictTarget) > 0 {
 			return SessionResponse{
 				Success: false,
 				Error: fmt.Sprintf("cannot switch with uncommitted changes overlapping branch %q: %s; run 'keg shelve' first or commit your changes",
-					name, strings.Join(conflicts, ", ")),
+					name, strings.Join(conflictTarget, ", ")),
 			}
 		}
-		carried = dirty
+		// Carry only changes that neither branch owns yet.
+		carried = subtractPathSet(newChanges, oldPaths)
+		carried = subtractPathSet(carried, targetPaths)
+		if len(carried) == 0 {
+			carried = nil
+		}
 	}
 	// Persist old branch without carried dirty changes.
 	oldSnap := working
@@ -477,12 +527,118 @@ func (h *SessionSocketHandler) handleKegBranchSwitch(rawName string) SessionResp
 	if err := h.sessionMgr.PutKegBranch(target); err != nil {
 		h.logger.Warn("persist target branch failed", "branch", name, "error", err)
 	}
+	if prevErr := h.sessionMgr.SetPreviousLogicalBranch(currentName); prevErr != nil {
+		h.logger.Warn("persist previous branch failed", "error", prevErr)
+	}
 	h.invalidateKegPaths(sortedSet(changed))
 	msg := fmt.Sprintf("switched to branch %s", name)
 	if len(carried) > 0 {
 		msg += fmt.Sprintf(" (carried %d uncommitted change(s))", len(carried))
 	}
 	return SessionResponse{Success: true, CurrentBranch: name, Message: msg}
+}
+
+func kegFileSnapshotEqual(a, b KegFileSnapshot) bool {
+	return a.Type == b.Type &&
+		a.BlobHash == b.BlobHash &&
+		a.Mode == b.Mode &&
+		a.SymlinkTarget == b.SymlinkTarget
+}
+
+func kegStagedEntryEqual(a, b StagedIndexEntry) bool {
+	return a.ChangeType == b.ChangeType &&
+		a.Mode == b.Mode &&
+		a.SymlinkTarget == b.SymlinkTarget &&
+		bytes.Equal(a.Content, b.Content)
+}
+
+func kegUserDirPresent(s KegSnapshot, name string) bool {
+	for _, d := range s.UserDirs {
+		if d == name {
+			return true
+		}
+	}
+	return false
+}
+
+func kegConflictPresent(s KegSnapshot, path string) bool {
+	for _, c := range s.Conflicts {
+		if c.Path == path {
+			return true
+		}
+	}
+	return false
+}
+
+func kegPathStateEqual(a, b KegSnapshot, path string) bool {
+	af, aok := a.Files[path]
+	bf, bok := b.Files[path]
+	if aok != bok || (aok && !kegFileSnapshotEqual(af, bf)) {
+		return false
+	}
+	ad, aokd := a.Deleted[path]
+	bd, bokd := b.Deleted[path]
+	if aokd != bokd || (aokd && ad.ChangeType != bd.ChangeType) {
+		return false
+	}
+	as, aoks := a.Staged[path]
+	bs, boks := b.Staged[path]
+	if aoks != boks || (aoks && !kegStagedEntryEqual(as, bs)) {
+		return false
+	}
+	if kegUserDirPresent(a, path) != kegUserDirPresent(b, path) {
+		return false
+	}
+	if kegConflictPresent(a, path) != kegConflictPresent(b, path) {
+		return false
+	}
+	return true
+}
+
+// kegNewChangePaths returns paths whose working overlay state differs from the
+// saved branch snapshot.
+func kegPathBaselineOwned(working KegSnapshot, path string) bool {
+	if _, staged := working.Staged[path]; staged {
+		return false
+	}
+	if kegConflictPresent(working, path) {
+		return false
+	}
+	if f, ok := working.Files[path]; ok && f.ChangeType == ChangeBaseline {
+		return true
+	}
+	if d, ok := working.Deleted[path]; ok && d.ChangeType == ChangeBaseline {
+		return true
+	}
+	return false
+}
+
+func kegNewChangePaths(working, baseline KegSnapshot) map[string]struct{} {
+	candidates := kegSnapshotPathSet(working)
+	for p := range kegSnapshotPathSet(baseline) {
+		candidates[p] = struct{}{}
+	}
+	out := make(map[string]struct{})
+	for p := range candidates {
+		if !kegPathStateEqual(working, baseline, p) {
+			out[p] = struct{}{}
+		}
+	}
+	return out
+}
+
+func subtractPathSet(base, remove map[string]struct{}) map[string]struct{} {
+	if len(base) == 0 {
+		return base
+	}
+	out := make(map[string]struct{}, len(base))
+	for p := range base {
+		if _, drop := remove[p]; drop {
+			continue
+		}
+		out[p] = struct{}{}
+	}
+	return out
 }
 
 func sanitizeSnapshotCopy(s KegSnapshot) KegSnapshot {
@@ -692,4 +848,137 @@ func (h *SessionSocketHandler) handleKegUnshelve(rawName string) SessionResponse
 	}
 	h.invalidateKegPaths(snapshotPaths(target.Snapshot))
 	return SessionResponse{Success: true, Message: fmt.Sprintf("restored shelf %s", target.Name)}
+}
+
+func (h *SessionSocketHandler) handleKegShelveList() SessionResponse {
+	if !h.sessionMgr.HasActiveSession() {
+		return SessionResponse{Success: false, Error: "no active session"}
+	}
+	shelves, err := h.sessionMgr.ListKegShelves()
+	if err != nil {
+		return SessionResponse{Success: false, Error: err.Error()}
+	}
+	list := make([]KegShelfInfo, 0, len(shelves))
+	for _, s := range shelves {
+		list = append(list, KegShelfInfo{
+			ID:        s.ID,
+			Name:      s.Name,
+			CreatedAt: s.CreatedAt.Format("2006-01-02 15:04:05"),
+			FileCount: len(kegSnapshotPathSet(s.Snapshot)),
+		})
+	}
+	return SessionResponse{Success: true, ShelfList: list}
+}
+
+func (h *SessionSocketHandler) handleKegShelveDelete(rawName string) SessionResponse {
+	if !h.sessionMgr.HasActiveSession() {
+		return SessionResponse{Success: false, Error: "no active session"}
+	}
+	name := strings.TrimSpace(rawName)
+	if name == "" {
+		return SessionResponse{Success: false, Error: "shelf name is required"}
+	}
+	shelves, err := h.sessionMgr.ListKegShelves()
+	if err != nil {
+		return SessionResponse{Success: false, Error: err.Error()}
+	}
+	var target *KegShelfRecord
+	for i := range shelves {
+		if shelves[i].Name == name || shelves[i].ID == name {
+			target = &shelves[i]
+			break
+		}
+	}
+	if target == nil {
+		return SessionResponse{Success: false, Error: fmt.Sprintf("shelf %q not found", name)}
+	}
+	if err := h.sessionMgr.DeleteKegShelf(target.ID); err != nil {
+		return SessionResponse{Success: false, Error: err.Error()}
+	}
+	return SessionResponse{Success: true, Message: fmt.Sprintf("deleted shelf %s", target.Name)}
+}
+
+func (h *SessionSocketHandler) handleKegGC() SessionResponse {
+	removed, bytes, err := h.sessionMgr.GarbageCollectKegBlobs()
+	if err != nil {
+		return SessionResponse{Success: false, Error: err.Error()}
+	}
+	return SessionResponse{
+		Success: true,
+		Message: fmt.Sprintf("garbage-collected %d unreferenced blob(s), reclaimed %d bytes", removed, bytes),
+	}
+}
+
+func (h *SessionSocketHandler) handleKegBranchRename(oldRaw, newRaw string) SessionResponse {
+	oldName, err := normalizeLogicalBranchName(oldRaw)
+	if err != nil {
+		return SessionResponse{Success: false, Error: err.Error()}
+	}
+	newName, err := normalizeLogicalBranchName(newRaw)
+	if err != nil {
+		return SessionResponse{Success: false, Error: err.Error()}
+	}
+	if !h.sessionMgr.HasActiveSession() {
+		return SessionResponse{Success: false, Error: "no active session"}
+	}
+	if oldName == newName {
+		return SessionResponse{Success: false, Error: "source and destination branch names are identical"}
+	}
+	currentRaw, _, _ := h.sessionMgr.GetCurrentLogicalBranch()
+	currentName := kegBranchDisplayName(currentRaw)
+	if oldName == currentName {
+		return SessionResponse{Success: false, Error: "renaming the current branch is not supported yet"}
+	}
+	if newName == currentName {
+		return SessionResponse{Success: false, Error: fmt.Sprintf("branch %q already exists", newName)}
+	}
+	rec, found, err := h.sessionMgr.GetKegBranch(oldName)
+	if err != nil {
+		return SessionResponse{Success: false, Error: err.Error()}
+	}
+	if !found {
+		return SessionResponse{Success: false, Error: fmt.Sprintf("branch %q does not exist", oldName)}
+	}
+	if _, exists, err := h.sessionMgr.GetKegBranch(newName); err != nil {
+		return SessionResponse{Success: false, Error: err.Error()}
+	} else if exists {
+		return SessionResponse{Success: false, Error: fmt.Sprintf("branch %q already exists", newName)}
+	}
+	// Update local commits tagged with the old branch name.
+	commits, err := h.sessionMgr.ListLocalVirtualCommits()
+	if err != nil {
+		return SessionResponse{Success: false, Error: err.Error()}
+	}
+	for _, c := range commits {
+		if strings.TrimSpace(c.LogicalBranch) != oldName {
+			continue
+		}
+		c.LogicalBranch = newName
+		if err := h.sessionMgr.PutLocalVirtualCommit(c); err != nil {
+			return SessionResponse{Success: false, Error: fmt.Sprintf("update commit %s: %v", c.ID, err)}
+		}
+	}
+	// Update branch mappings.
+	mappings, err := h.sessionMgr.ListBranchMappings()
+	if err != nil {
+		return SessionResponse{Success: false, Error: err.Error()}
+	}
+	for _, m := range mappings {
+		if strings.TrimSpace(m.LogicalBranch) != oldName {
+			continue
+		}
+		_ = h.sessionMgr.DeleteBranchMapping(m.PrincipalID, m.LogicalBranch, m.StorageID)
+		m.LogicalBranch = newName
+		if err := h.sessionMgr.PutBranchMapping(m); err != nil {
+			h.logger.Warn("update branch mapping failed", "branch", newName, "error", err)
+		}
+	}
+	rec.Name = newName
+	if err := h.sessionMgr.PutKegBranch(rec); err != nil {
+		return SessionResponse{Success: false, Error: err.Error()}
+	}
+	if err := h.sessionMgr.DeleteKegBranch(oldName); err != nil {
+		return SessionResponse{Success: false, Error: err.Error()}
+	}
+	return SessionResponse{Success: true, Message: fmt.Sprintf("renamed branch %s -> %s", oldName, newName)}
 }

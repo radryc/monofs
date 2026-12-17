@@ -10,7 +10,10 @@ import (
 	"github.com/nutsdb/nutsdb"
 )
 
-const currentLogicalBranchKey = "current_logical_branch"
+const (
+	currentLogicalBranchKey  = "current_logical_branch"
+	previousLogicalBranchKey = "previous_logical_branch"
+)
 
 func (odb *OverlayDB) putJSONValue(bucket, key string, value any) error {
 	data, err := json.Marshal(value)
@@ -272,7 +275,7 @@ func (odb *OverlayDB) ListBranchMappings() ([]SessionBranchMapping, error) {
 			return err
 		}
 		for idx, key := range keys {
-			if string(key) == currentLogicalBranchKey {
+			if string(key) == currentLogicalBranchKey || string(key) == previousLogicalBranchKey {
 				continue
 			}
 			var mapping SessionBranchMapping
@@ -307,7 +310,7 @@ func (odb *OverlayDB) BranchMappingCount() int {
 			return nil
 		}
 		for _, key := range keys {
-			if string(key) == currentLogicalBranchKey {
+			if string(key) == currentLogicalBranchKey || string(key) == previousLogicalBranchKey {
 				continue
 			}
 			count++
@@ -378,4 +381,35 @@ func (odb *OverlayDB) ListSessionConflicts() ([]SessionConflict, error) {
 // SessionConflictCount returns the number of unresolved conflicts.
 func (odb *OverlayDB) SessionConflictCount() int {
 	return odb.countBucket(bucketOverlayConflict)
+}
+
+// SetPreviousLogicalBranch records the branch that was active before the most
+// recent switch, supporting 'keg switch -'.
+func (odb *OverlayDB) SetPreviousLogicalBranch(branch string) error {
+	branch = strings.TrimSpace(branch)
+	if branch == "" {
+		return odb.deleteBucketKey(bucketOverlayBranch, previousLogicalBranchKey)
+	}
+	return odb.db.Update(func(tx *nutsdb.Tx) error {
+		return tx.Put(bucketOverlayBranch, []byte(previousLogicalBranchKey), []byte(branch), 0)
+	})
+}
+
+// GetPreviousLogicalBranch returns the previously active branch, if recorded.
+func (odb *OverlayDB) GetPreviousLogicalBranch() (string, bool, error) {
+	var branch string
+	var found bool
+	err := odb.db.View(func(tx *nutsdb.Tx) error {
+		value, err := tx.Get(bucketOverlayBranch, []byte(previousLogicalBranchKey))
+		if err != nil {
+			if isNotFound(err) {
+				return nil
+			}
+			return err
+		}
+		branch = string(value)
+		found = true
+		return nil
+	})
+	return branch, found, err
 }

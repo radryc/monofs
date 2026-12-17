@@ -673,6 +673,36 @@ func runUndo(opts globalOptions, args []string, out, errOut io.Writer) error {
 	return nil
 }
 
+func runOpPrune(opts globalOptions, args []string, out, errOut io.Writer) error {
+	fs := flag.NewFlagSet("op prune", flag.ContinueOnError)
+	fs.SetOutput(errOut)
+	keep := fs.Int("keep", 100, "Number of most recent operations to keep")
+	if err := parseInterspersed(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return usageErrorf("usage: keg op prune [--keep N]")
+	}
+	if *keep < 0 {
+		return usageErrorf("--keep must be >= 0")
+	}
+	ctx, err := resolveContext(opts)
+	if err != nil {
+		return err
+	}
+	resp, err := ctx.Client().SendRequest(sessionapi.SessionRequest{Action: "oplog-prune", Limit: *keep})
+	if err != nil {
+		return err
+	}
+	if !resp.Success {
+		return fmt.Errorf("op prune: %s", resp.Error)
+	}
+	if resp.Message != "" {
+		fmt.Fprintln(out, resp.Message)
+	}
+	return nil
+}
+
 func runOpLog(opts globalOptions, args []string, out, errOut io.Writer) error {
 	fs := flag.NewFlagSet("oplog", flag.ContinueOnError)
 	fs.SetOutput(errOut)
@@ -723,48 +753,88 @@ func runCommit(opts globalOptions, args []string, out, errOut io.Writer) error {
 	if msg == "" {
 		msg = *message
 	}
-
-	scope := workingScope(ctx)
-	autoStage := !*noStage && fs.Lookup("staged").Value.String() != "true"
-	if autoStage {
-		statusResp, err := ctx.Client().SendRequest(sessionapi.SessionRequest{Action: "status", PathPrefix: scope})
-		if err != nil {
-			return err
-		}
-		if statusResp.Success && len(statusResp.ChangeList) > 0 {
-			paths := make([]string, 0, len(statusResp.ChangeList))
-			for _, c := range statusResp.ChangeList {
-				paths = append(paths, c.Path)
-			}
-			addResp, err := ctx.Client().SendRequest(sessionapi.SessionRequest{Action: "add", Paths: paths})
-			if err != nil {
-				return err
-			}
-			if !addResp.Success {
-				return fmt.Errorf("stage changes for commit: %s", addResp.Error)
-			}
-		} else if statusResp.Success && len(statusResp.StagedChangeList) == 0 && len(statusResp.ChangeList) == 0 {
-			if !*amend {
-				return fmt.Errorf("nothing to commit")
-			}
-		} else if !statusResp.Success && statusResp.Error == "no active session" {
-			return fmt.Errorf("nothing to commit (no active write session)")
-		}
-	}
-
 	action := "commit"
 	if *amend {
 		action = "amend"
 	}
-	resp, err := ctx.Client().SendRequest(sessionapi.SessionRequest{
+	if msg == "" && !*amend && stdinIsTerminal() {
+		edited, editErr := promptCommitMessage(out, errOut)
+		if editErr != nil {
+			return editErr
+		}
+		msg = edited
+	}
+
+	// Explicit paths restrict the commit scope to those paths (relative to
+	// cwd); a path resolving to the mount root means workspace-wide.
+	explicitPaths := make([]string, 0, fs.NArg())
+	workspaceWide := false
+	for _, arg := range fs.Args() {
+		p, pathErr := ctx.MonofsPath(arg)
+		if pathErr != nil {
+			return pathErr
+		}
+		if p == "" {
+			workspaceWide = true
+			break
+		}
+		explicitPaths = append(explicitPaths, p)
+	}
+	if workspaceWide {
+		explicitPaths = nil
+	}
+	scope := workingScope(ctx)
+	autoStage := !*noStage && fs.Lookup("staged").Value.String() != "true"
+	if autoStage {
+		if len(explicitPaths) > 0 {
+			addResp, addErr := ctx.Client().SendRequest(sessionapi.SessionRequest{Action: "add", Paths: explicitPaths})
+			if addErr != nil {
+				return addErr
+			}
+			if !addResp.Success && !strings.Contains(strings.ToLower(addResp.Error), "no pending source changes") {
+				return fmt.Errorf("stage changes for commit: %s", addResp.Error)
+			}
+		} else {
+			statusResp, err := ctx.Client().SendRequest(sessionapi.SessionRequest{Action: "status", PathPrefix: scope})
+			if err != nil {
+				return err
+			}
+			if statusResp.Success && len(statusResp.ChangeList) > 0 {
+				paths := make([]string, 0, len(statusResp.ChangeList))
+				for _, c := range statusResp.ChangeList {
+					paths = append(paths, c.Path)
+				}
+				addResp, err := ctx.Client().SendRequest(sessionapi.SessionRequest{Action: "add", Paths: paths})
+				if err != nil {
+					return err
+				}
+				if !addResp.Success {
+					return fmt.Errorf("stage changes for commit: %s", addResp.Error)
+				}
+			} else if statusResp.Success && len(statusResp.StagedChangeList) == 0 && len(statusResp.ChangeList) == 0 {
+				if !*amend {
+					return fmt.Errorf("nothing to commit")
+				}
+			} else if !statusResp.Success && statusResp.Error == "no active session" {
+				return fmt.Errorf("nothing to commit (no active write session)")
+			}
+		}
+	}
+
+	req := sessionapi.SessionRequest{
 		Action:                  action,
 		LogicalCommitMessage:    msg,
 		AuthorName:              *authorName,
 		AuthorEmail:             *authorEmail,
 		RequestedBranchStrategy: *branchStrategy,
 		SourcePushMode:          strings.ToLower(strings.TrimSpace(*pushMode)),
-		PathPrefix:              scope,
-	})
+	}
+	if len(explicitPaths) > 0 {
+		req.Paths = explicitPaths
+	} else {
+		req.PathPrefix = scope
+	}
+	resp, err := ctx.Client().SendRequest(req)
 	if err != nil {
 		return err
 	}
@@ -880,12 +950,17 @@ func runBranch(opts globalOptions, args []string, out, errOut io.Writer) error {
 				return usageErrorf("usage: keg branch switch <name>")
 			}
 			return branchOp(opts, "keg-switch", args[1], out)
+		case "rename":
+			if len(args) != 3 {
+				return usageErrorf("usage: keg branch rename <old> <new>")
+			}
+			return branchRename(opts, args[1], args[2], out)
 		default:
 			// Could be a branch name passed to `keg branch <name>`? Treat as create.
 			if len(args) == 1 {
 				return branchOp(opts, "keg-create", args[0], out)
 			}
-			return usageErrorf("usage: keg branch [list|create <name>|switch <name>|delete <name>]")
+			return usageErrorf("usage: keg branch [list|create <name>|switch <name>|rename <old> <new>|delete <name>]")
 		}
 	}
 	fs := flag.NewFlagSet("branch", flag.ContinueOnError)
@@ -896,6 +971,24 @@ func runBranch(opts globalOptions, args []string, out, errOut io.Writer) error {
 		return err
 	}
 	return showBranches(opts, out)
+}
+
+func branchRename(opts globalOptions, oldName, newName string, out io.Writer) error {
+	ctx, err := resolveContext(opts)
+	if err != nil {
+		return err
+	}
+	resp, err := ctx.Client().SendRequest(sessionapi.SessionRequest{Action: "branch", BranchOp: "keg-rename", BranchName: oldName, Target: newName})
+	if err != nil {
+		return err
+	}
+	if !resp.Success {
+		return fmt.Errorf("rename branch %q: %s", oldName, resp.Error)
+	}
+	if resp.Message != "" {
+		fmt.Fprintln(out, resp.Message)
+	}
+	return nil
 }
 
 func branchOp(opts globalOptions, op, name string, out io.Writer) error {
@@ -979,13 +1072,61 @@ func runSwitch(opts globalOptions, args []string, out, errOut io.Writer) error {
 }
 
 func runShelve(opts globalOptions, args []string, out, errOut io.Writer) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "list", "--list":
+			if len(args) > 1 {
+				return usageErrorf("usage: keg shelve list")
+			}
+			ctx, err := resolveContext(opts)
+			if err != nil {
+				return err
+			}
+			resp, err := ctx.Client().SendCommand("shelve-list")
+			if err != nil {
+				return err
+			}
+			if !resp.Success {
+				return fmt.Errorf("shelve list: %s", resp.Error)
+			}
+			if len(resp.ShelfList) == 0 {
+				fmt.Fprintln(out, "No shelves.")
+				return nil
+			}
+			w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+			fmt.Fprintln(w, "NAME\tID\tCREATED\tFILES")
+			for _, shelf := range resp.ShelfList {
+				fmt.Fprintf(w, "%s\t%s\t%s\t%d\n", shelf.Name, shelf.ID, shelf.CreatedAt, shelf.FileCount)
+			}
+			return w.Flush()
+		case "delete", "rm", "--delete":
+			if len(args) != 2 || strings.TrimSpace(args[1]) == "" {
+				return usageErrorf("usage: keg shelve delete <name>")
+			}
+			ctx, err := resolveContext(opts)
+			if err != nil {
+				return err
+			}
+			resp, err := ctx.Client().SendRequest(sessionapi.SessionRequest{Action: "shelve-delete", ShelfName: args[1]})
+			if err != nil {
+				return err
+			}
+			if !resp.Success {
+				return fmt.Errorf("shelve delete: %s", resp.Error)
+			}
+			if resp.Message != "" {
+				fmt.Fprintln(out, resp.Message)
+			}
+			return nil
+		}
+	}
 	fs := flag.NewFlagSet("shelve", flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	if err := parseInterspersed(fs, args); err != nil {
 		return err
 	}
 	if fs.NArg() > 1 {
-		return usageErrorf("usage: keg shelve [name]")
+		return usageErrorf("usage: keg shelve [name] | keg shelve list | keg shelve delete <name>")
 	}
 	name := ""
 	if fs.NArg() == 1 {
@@ -1001,6 +1142,29 @@ func runShelve(opts globalOptions, args []string, out, errOut io.Writer) error {
 	}
 	if !resp.Success {
 		return fmt.Errorf("shelve: %s", resp.Error)
+	}
+	if resp.Message != "" {
+		fmt.Fprintln(out, resp.Message)
+	}
+	return nil
+}
+
+func runGC(opts globalOptions, args []string, out, errOut io.Writer) error {
+	fs := flag.NewFlagSet("gc", flag.ContinueOnError)
+	fs.SetOutput(errOut)
+	if err := parseInterspersed(fs, args); err != nil {
+		return err
+	}
+	ctx, err := resolveContext(opts)
+	if err != nil {
+		return err
+	}
+	resp, err := ctx.Client().SendCommand("gc")
+	if err != nil {
+		return err
+	}
+	if !resp.Success {
+		return fmt.Errorf("gc: %s", resp.Error)
 	}
 	if resp.Message != "" {
 		fmt.Fprintln(out, resp.Message)
@@ -1200,6 +1364,77 @@ func runBlame(opts globalOptions, args []string, out, errOut io.Writer) error {
 	}
 	for _, l := range resp.BlameLines {
 		fmt.Fprintf(out, "%s %4d  %-20s %s\n", shortHash(l.Hash), l.LineNo, l.Author, l.Content)
+	}
+	return nil
+}
+
+func runResolve(opts globalOptions, args []string, out, errOut io.Writer) error {
+	fs := flag.NewFlagSet("resolve", flag.ContinueOnError)
+	fs.SetOutput(errOut)
+	ours := fs.Bool("ours", false, "Keep the local side")
+	theirs := fs.Bool("theirs", false, "Keep the upstream/refreshed side")
+	base := fs.Bool("base", false, "Keep the common base side (when recorded)")
+	list := fs.Bool("list", false, "List unresolved conflicts")
+	noStage := fs.Bool("no-stage", false, "Leave resolved files unstaged")
+	if err := parseInterspersed(fs, args); err != nil {
+		return err
+	}
+	if *list {
+		return runConflicts(opts, nil, out, errOut)
+	}
+	side := ""
+	count := 0
+	if *ours {
+		side = "ours"
+		count++
+	}
+	if *theirs {
+		side = "theirs"
+		count++
+	}
+	if *base {
+		side = "base"
+		count++
+	}
+	if count == 0 {
+		return usageErrorf("usage: keg resolve --ours|--theirs [--base] [--no-stage] <paths...>")
+	}
+	if count > 1 {
+		return usageErrorf("choose only one of --ours, --theirs, or --base")
+	}
+	if fs.NArg() == 0 {
+		return usageErrorf("usage: keg resolve --%s <paths...>", side)
+	}
+	ctx, err := resolveContext(opts)
+	if err != nil {
+		return err
+	}
+	paths := make([]string, 0, fs.NArg())
+	for _, a := range fs.Args() {
+		p, err := ctx.MonofsPath(a)
+		if err != nil {
+			return err
+		}
+		if p == "" {
+			paths = nil
+			break
+		}
+		paths = append(paths, p)
+	}
+	resp, err := ctx.Client().SendRequest(sessionapi.SessionRequest{
+		Action: "resolve",
+		Paths:  paths,
+		Side:   side,
+		Staged: !*noStage,
+	})
+	if err != nil {
+		return err
+	}
+	if !resp.Success {
+		return fmt.Errorf("resolve: %s", resp.Error)
+	}
+	if resp.Message != "" {
+		fmt.Fprintln(out, resp.Message)
 	}
 	return nil
 }

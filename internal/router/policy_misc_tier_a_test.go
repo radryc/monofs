@@ -51,6 +51,12 @@ func TestTierAAccessPolicyHelpers(t *testing.T) {
 	if !r.canReadDisplayPath(admin, "team-a/secret") {
 		t.Fatal("admin should read everything")
 	}
+	if r.canReadDisplayPath(reader, "atlas/v1/keys/default/key.yaml") {
+		t.Fatal("reader must not read atlas managed state")
+	}
+	if !r.canReadDisplayPath(admin, "atlas/v1/keys/default/key.yaml") {
+		t.Fatal("admin should read atlas managed state")
+	}
 	if r.canReadDisplayPath(anon, "doctor/file") {
 		t.Fatal("anonymous must not read under enforcement")
 	}

@@ -33,6 +33,7 @@ type SessionRequest struct {
 	ShelfName  string `json:"shelf_name,omitempty"`
 	CommitID   string `json:"commit_id,omitempty"`
 	Target     string `json:"target,omitempty"`
+	Side       string `json:"side,omitempty"`
 }
 
 // FileDiff holds the unified diff output for a single changed file.
@@ -79,6 +80,7 @@ type SessionResponse struct {
 	Entries           []FileStat          `json:"entries,omitempty"`
 	OperationList     []KegOperationInfo  `json:"operation_list,omitempty"`
 	ShowData          *KegShowData        `json:"show_data,omitempty"`
+	ShelfList         []KegShelfInfo      `json:"shelf_list,omitempty"`
 }
 
 // FileStat describes one file or directory returned by the filesystem API.
@@ -212,6 +214,14 @@ type KegShowOperation struct {
 	Path   string `json:"path"`
 	Mode   uint32 `json:"mode,omitempty"`
 	Target string `json:"target,omitempty"`
+}
+
+// KegShelfInfo is a compact shelf listing entry.
+type KegShelfInfo struct {
+	ID        string `json:"id"`
+	Name      string `json:"name,omitempty"`
+	CreatedAt string `json:"created_at,omitempty"`
+	FileCount int    `json:"file_count,omitempty"`
 }
 
 // KegOperationInfo is a compact operation-log entry.
