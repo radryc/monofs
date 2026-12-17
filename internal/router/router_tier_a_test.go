@@ -369,6 +369,12 @@ func TestTierAQueryDuckDBSQL(t *testing.T) {
 	if !strings.Contains(resp.GetResultsJson(), "boom") {
 		t.Fatalf("expected inline error, got %s", resp.GetResultsJson())
 	}
+	// All healthy nodes failing must surface an error rather than a 200 with
+	// only inline per-node errors.
+	nodes[1].failWith("QueryDuckDBSQL", errors.New("boom"))
+	if _, err := r.QueryDuckDBSQL(context.Background(), &pb.QueryDuckDBSQLRequest{Dataset: "metrics", Query: "SELECT 1"}); err == nil {
+		t.Fatal("expected all-node QueryDuckDBSQL failure")
+	}
 
 	// Shared backend reads run on one node only.
 	cfg2 := DefaultRouterConfig()

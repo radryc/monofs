@@ -605,6 +605,9 @@ func fetchRouterRepositories(client *http.Client, baseURL, bearerToken string) (
 	if err != nil {
 		return nil, err
 	}
+	// Ask the peer for its local snapshot without triggering its own peer
+	// merge recursively. The caller builds the per-router view itself.
+	request.Header.Set("X-MonoFS-Peer-Merge", "1")
 	if token := strings.TrimSpace(bearerToken); token != "" {
 		request.Header.Set("Authorization", "Bearer "+token)
 	}

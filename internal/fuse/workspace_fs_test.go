@@ -335,12 +335,15 @@ func TestWorkspaceFSVirtualMonorepoView(t *testing.T) {
 	backend := newFakeFSClient()
 	backend.repos = []monoclient.WorkspaceRepository{
 		{StorageID: "repo", DisplayPath: "github.com/acme/repo", Ref: "main", CommitHash: "abc"},
+		{StorageID: "repo-atlas", DisplayPath: "atlas", Source: "http://127.0.0.1:18090"},
 	}
 	backend.dirs[""] = []*pb.DirEntry{
 		{Name: "doctor", Mode: 0755 | uint32(syscall.S_IFDIR), Ino: 1},
 		{Name: "guardian", Mode: 0755 | uint32(syscall.S_IFDIR), Ino: 2},
+		{Name: "atlas", Mode: 0755 | uint32(syscall.S_IFDIR), Ino: 4},
 		{Name: "github.com", Mode: 0755 | uint32(syscall.S_IFDIR), Ino: 3},
 	}
+	backend.files["atlas/v1/keys/default/key.yaml"] = []byte("secret-state\n")
 	fs, _ := newTestWorkspaceFS(t, backend, true)
 	ctx := context.Background()
 
@@ -352,7 +355,7 @@ func TestWorkspaceFSVirtualMonorepoView(t *testing.T) {
 	for _, entry := range entries {
 		names[entry.Name] = true
 	}
-	if names["doctor"] || names["guardian"] {
+	if names["doctor"] || names["guardian"] || names["atlas"] {
 		t.Fatalf("hidden system namespaces leaked into root listing: %+v", entries)
 	}
 	if !names["github.com"] {
@@ -363,6 +366,9 @@ func TestWorkspaceFSVirtualMonorepoView(t *testing.T) {
 	}
 	if _, err := fs.List(ctx, "doctor"); !errors.Is(err, ErrFSNotFound) {
 		t.Fatalf("List(doctor) error = %v, want ErrFSNotFound", err)
+	}
+	if _, err := fs.Read(ctx, "atlas/v1/keys/default/key.yaml", 0, 0); !errors.Is(err, ErrFSNotFound) {
+		t.Fatalf("Read(atlas keys) error = %v, want ErrFSNotFound", err)
 	}
 
 	gitignore, err := fs.Read(ctx, syntheticGitignoreName, 0, 0)

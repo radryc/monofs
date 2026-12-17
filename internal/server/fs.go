@@ -1419,6 +1419,12 @@ func (s *Server) QueryDuckDBSQL(ctx context.Context, req *pb.QueryDuckDBSQLReque
 		if errors.Is(err, logengine.ErrDuckDBUnavailable) {
 			return nil, status.Errorf(codes.FailedPrecondition, "%v", err)
 		}
+		// Preserve admission/backpressure and cancellation statuses from the
+		// logquery sidecar so callers can return 429/504 instead of 502.
+		switch status.Code(err) {
+		case codes.ResourceExhausted, codes.DeadlineExceeded, codes.Canceled, codes.FailedPrecondition:
+			return nil, status.Errorf(status.Code(err), "query duckdb sql failed: %v", err)
+		}
 		return nil, status.Errorf(codes.Internal, "query duckdb sql failed: %v", err)
 	}
 	data, err := marshalJSON(result)

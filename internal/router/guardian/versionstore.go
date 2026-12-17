@@ -355,6 +355,7 @@ var sharedGuardianPrefixes = []string{
 	"/.pipelines",
 	"/.queues/pipeline",
 	"/.workers",
+	"/atlas",
 }
 
 // IsSharedGuardianPath reports whether logicalPath belongs to a replicated

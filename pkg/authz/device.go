@@ -97,6 +97,13 @@ func NewDeviceFlowClient(clientID string, scopes []string, endpoints OAuthEndpoi
 	}
 }
 
+// SetSleep overrides the polling sleep function (primarily for tests).
+func (c *DeviceFlowClient) SetSleep(fn func(time.Duration)) {
+	if fn != nil {
+		c.sleep = fn
+	}
+}
+
 // Authorize requests a device + user code from the IdP.
 func (c *DeviceFlowClient) Authorize(ctx context.Context) (*DeviceAuthResponse, error) {
 	form := url.Values{}

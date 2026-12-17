@@ -15,6 +15,7 @@ CLIENT_BINARY := monofs-client
 ROUTER_BINARY := monofs-router
 ADMIN_BINARY := monofs-admin
 SESSION_BINARY := monofs-session
+KEG_BINARY := keg
 SEARCH_BINARY := monofs-search
 FETCHER_BINARY := monofs-fetcher
 TRACE_DUMP_BINARY := monofs-trace-dump
@@ -65,8 +66,8 @@ ROUTER_B_PEERS ?= router-a=http://router-a:8080
 .DEFAULT_GOAL := build
 
 # Phony targets
-.PHONY: all build build-server build-client build-router build-admin build-session build-search build-fetcher build-trace-dump build-loadtest build-registry build-pipeline-worker build-cache build-bazelctl build-logengine-compact build-logquery build-server-duckdb build-fuse-plugin build-kmod clean clean-kmod proto proto-check \
-        test test-unit test-duckdb test-e2e test-e2e-sudo test-smoke test-race test-coverage vet fmt fmt-check tidy \
+.PHONY: all build build-server build-client build-router build-admin build-session build-keg build-search build-fetcher build-trace-dump build-loadtest build-registry build-pipeline-worker build-cache build-bazelctl build-logengine-compact build-logquery build-server-duckdb build-fuse-plugin build-kmod clean clean-kmod proto proto-check \
+        test test-unit test-duckdb test-e2e test-e2e-sudo test-smoke test-keg-e2e test-race test-coverage vet fmt fmt-check tidy \
         install-tools run-server run-client run-router run-cluster help \
         deploy deploy-s3 deploy-s3-external deploy-s3-clean deploy-stop deploy-clean deploy-restart deploy-local deploy-local-stop deploy-local-clean deploy-local-restart \
         mount mount-writable unmount mount-kmod umount-kmod \
@@ -81,7 +82,7 @@ all: clean proto build test-unit ## Clean, generate proto, build, and run unit t
 
 ##@ Build
 
-build: build-server build-client build-router build-admin build-session build-search build-fetcher build-trace-dump build-loadtest build-registry build-pipeline-worker build-cache build-bazelctl build-logengine-compact build-fuse-plugin ## Build all binaries
+build: build-server build-client build-router build-admin build-session build-keg build-search build-fetcher build-trace-dump build-loadtest build-registry build-pipeline-worker build-cache build-bazelctl build-logengine-compact build-fuse-plugin ## Build all binaries
 
 build-server: $(BIN_DIR) ## Build the server binary
 	$(GOBUILD) $(BUILD_FLAGS) $(LDFLAGS) -o $(BIN_DIR)/$(SERVER_BINARY) ./$(CMD_DIR)/$(SERVER_BINARY)
@@ -102,6 +103,10 @@ build-admin: $(BIN_DIR) ## Build the admin CLI binary
 build-session: $(BIN_DIR) ## Build the session CLI binary
 	$(GOBUILD) $(BUILD_FLAGS) $(LDFLAGS) -o $(BIN_DIR)/$(SESSION_BINARY) ./$(CMD_DIR)/$(SESSION_BINARY)
 	@echo "Built $(BIN_DIR)/$(SESSION_BINARY)"
+
+build-keg: $(BIN_DIR) ## Build the keg VCS CLI binary
+	$(GOBUILD) $(BUILD_FLAGS) $(LDFLAGS) -o $(BIN_DIR)/$(KEG_BINARY) ./$(CMD_DIR)/$(KEG_BINARY)
+	@echo "Built $(BIN_DIR)/$(KEG_BINARY)"
 
 build-search: $(BIN_DIR) ## Build the search service binary
 	$(GOBUILD) $(BUILD_FLAGS) $(LDFLAGS) -o $(BIN_DIR)/$(SEARCH_BINARY) ./$(CMD_DIR)/$(SEARCH_BINARY)
@@ -701,6 +706,9 @@ test-e2e-sudo: build ## Run E2E tests with sudo (builds binaries and test as use
 
 test-smoke: build ## Run quick smoke test
 	$(GOTEST) -v -run=TestE2ESmoke ./test/...
+
+test-keg-e2e: build-keg ## Run keg CLI/session end-to-end workflow test (no FUSE required)
+	$(GOTEST) -v -count=1 -timeout=5m ./test/ -run TestKegE2EWorkflow
 
 test-all: test-unit test-deadlock test-e2e ## Run all tests (unit + deadlock + E2E)
 

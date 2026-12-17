@@ -91,16 +91,44 @@ func (r *Router) accessAdmin(id authz.Identity) bool {
 	if id.Subject == "break-glass-admin" || id.ClientID == "break-glass-admin" || r.isBreakGlassAdmin(id) {
 		return true
 	}
+	if r != nil {
+		for _, group := range r.config.AdminGroups {
+			if id.HasGroup(group) {
+				return true
+			}
+		}
+	}
 	p := r.policyInstance()
 	return p != nil && p.IsAdmin(id)
+}
+
+// isAdminOnlyManagedDisplayPath reports whether a managed system namespace is
+// restricted to administrators regardless of repository path grants.
+func isAdminOnlyManagedDisplayPath(displayPath string) bool {
+	displayPath = strings.Trim(displayPath, "/")
+	return displayPath == "guardian-system" || displayPath == "atlas"
+}
+
+func (r *Router) canReadAdminOnlyManagedPath(id authz.Identity, displayPath string) bool {
+	st := r.accessPolicySnapshot()
+	if st == nil {
+		return true
+	}
+	return r.accessAdmin(id)
 }
 
 // canReadDisplayPath decides whether the identity may read a repository
 // display path (and therefore its files in the UI/API).
 func (r *Router) canReadDisplayPath(id authz.Identity, displayPath string) bool {
+	if isAdminOnlyManagedDisplayPath(displayPath) {
+		return r.canReadAdminOnlyManagedPath(id, displayPath)
+	}
 	st := r.accessPolicySnapshot()
 	if st == nil {
-		return true
+		if r == nil || !r.config.OIDCEnabled {
+			return true
+		}
+		return r.accessAdmin(id)
 	}
 	if r.accessAdmin(id) {
 		return true
@@ -122,7 +150,10 @@ func (r *Router) canReadDisplayPath(id authz.Identity, displayPath string) bool 
 func (r *Router) canSeePartition(id authz.Identity, partition string) bool {
 	st := r.accessPolicySnapshot()
 	if st == nil {
-		return true
+		if r == nil || !r.config.OIDCEnabled {
+			return true
+		}
+		return r.accessAdmin(id)
 	}
 	if r.accessAdmin(id) {
 		return true
@@ -143,12 +174,8 @@ func (r *Router) canSeePartition(id authz.Identity, partition string) bool {
 // canReadGuardianRepo routes guardian namespace display paths through the
 // partition scope, keeping guardian-system admin-only.
 func (r *Router) canReadGuardianRepo(id authz.Identity, displayPath string) bool {
-	if displayPath == "guardian-system" {
-		st := r.accessPolicySnapshot()
-		if st == nil {
-			return true
-		}
-		return r.accessAdmin(id)
+	if isAdminOnlyManagedDisplayPath(displayPath) {
+		return r.canReadAdminOnlyManagedPath(id, displayPath)
 	}
 	if partition, ok := strings.CutPrefix(displayPath, "guardian/"); ok {
 		return r.canSeePartition(id, partition)
@@ -279,7 +306,7 @@ func (r *Router) filterRepositoriesData(req *http.Request, data *RepositoriesDat
 			continue
 		}
 		var visible bool
-		if strings.HasPrefix(repoID, "guardian/") || repoID == "guardian-system" {
+		if strings.HasPrefix(repoID, "guardian/") || repoID == "guardian-system" || repoID == "atlas" {
 			visible = r.canReadGuardianRepo(id, repoID)
 		} else {
 			visible = r.canReadDisplayPath(id, repoID)
@@ -301,7 +328,7 @@ func (r *Router) canReadWorkspaceJob(id authz.Identity, displayPaths []string) b
 		return r.accessAdmin(id)
 	}
 	for _, displayPath := range displayPaths {
-		if strings.HasPrefix(displayPath, "guardian/") || displayPath == "guardian-system" {
+		if strings.HasPrefix(displayPath, "guardian/") || displayPath == "guardian-system" || displayPath == "atlas" {
 			if r.canReadGuardianRepo(id, displayPath) {
 				return true
 			}

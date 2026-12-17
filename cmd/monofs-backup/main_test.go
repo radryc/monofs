@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/radryc/monofs/internal/pqcrypto"
 )
 
 func TestBackupManifestVerifyAndPlan(t *testing.T) {
@@ -159,5 +161,90 @@ func TestBackupVerifyChain(t *testing.T) {
 	}
 	if !strings.Contains(log.String(), "verified chain of 2") {
 		t.Fatalf("out=%s", log.String())
+	}
+}
+
+func TestBackupPQSealOpenAndSignedManifest(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "guardian"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "guardian", "state.json"), []byte("state-data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	kem, err := pqcrypto.GenerateKEMKeyPair("backup-kem")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kemPub, err := kem.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kemPrivPath := filepath.Join(dir, "kem.json")
+	kemPubPath := filepath.Join(dir, "kem.pub.json")
+	if err := pqcrypto.SaveKEMKeyFile(kemPrivPath, kem); err != nil {
+		t.Fatal(err)
+	}
+	if err := pqcrypto.SaveKEMPublicKeyFile(kemPubPath, kemPub); err != nil {
+		t.Fatal(err)
+	}
+
+	signer, err := pqcrypto.GenerateSigner("backup-sig")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sigPub, err := signer.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signerPath := filepath.Join(dir, "signer.json")
+	verifierPath := filepath.Join(dir, "verifier.json")
+	if err := pqcrypto.SaveSignerFile(signerPath, signer); err != nil {
+		t.Fatal(err)
+	}
+	if err := pqcrypto.SaveVerifierFile(verifierPath, []*pqcrypto.HybridPublicKey{sigPub}); err != nil {
+		t.Fatal(err)
+	}
+
+	manifestPath := filepath.Join(dir, "manifest.json")
+	var out, errOut bytes.Buffer
+	if code := run([]string{
+		"manifest", "--dir", dir, "--id", "pq-1", "--encryption", "pq-mlkem",
+		"--key-id", "backup-kem", "--pq-signing-key", signerPath,
+		"--out", manifestPath, "--unit", "guardian-state=guardian",
+	}, &out, &errOut); code != 0 {
+		t.Fatalf("manifest code=%d stderr=%s", code, errOut.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	if code := run([]string{
+		"verify", "--manifest", manifestPath, "--dir", dir, "--pq-verify-keys", verifierPath,
+	}, &out, &errOut); code != 0 {
+		t.Fatalf("verify code=%d stderr=%s", code, errOut.String())
+	}
+
+	// pq-seal and pq-open round-trip
+	inFile := filepath.Join(dir, "guardian", "state.json")
+	sealedFile := filepath.Join(dir, "state.pq")
+	openedFile := filepath.Join(dir, "state.opened")
+	out.Reset()
+	errOut.Reset()
+	if code := run([]string{
+		"pq-seal", "--pub", kemPubPath, "--in", inFile, "--out", sealedFile, "--aad", "guardian",
+	}, &out, &errOut); code != 0 {
+		t.Fatalf("pq-seal code=%d stderr=%s", code, errOut.String())
+	}
+	out.Reset()
+	errOut.Reset()
+	if code := run([]string{
+		"pq-open", "--key", kemPrivPath, "--in", sealedFile, "--out", openedFile, "--aad", "guardian",
+	}, &out, &errOut); code != 0 {
+		t.Fatalf("pq-open code=%d stderr=%s", code, errOut.String())
+	}
+	got, err := os.ReadFile(openedFile)
+	if err != nil || string(got) != "state-data" {
+		t.Fatalf("opened=%q err=%v", got, err)
 	}
 }

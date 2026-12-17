@@ -53,7 +53,7 @@ type guardianDeletePlan struct {
 }
 
 func guardianRepoStorageBackend(displayPath string) string {
-	if displayPath == "guardian-system" {
+	if displayPath == "guardian-system" || displayPath == "atlas" {
 		return "kvs"
 	}
 	return ""
@@ -622,6 +622,22 @@ func (r *Router) ListGuardianVersions(ctx context.Context, req *pb.ListGuardianV
 		Versions:      versions,
 		NextPageToken: nextToken,
 	}, nil
+}
+
+func (r *Router) ListGuardianPaths(ctx context.Context, req *pb.ListGuardianPathsRequest) (*pb.ListGuardianPathsResponse, error) {
+	if _, ok := r.authenticateGuardianToken(req.GetGuardianToken()); !ok {
+		return nil, status.Error(codes.PermissionDenied, "invalid guardian token")
+	}
+	prefix, err := normalizeGuardianLogicalPath(req.GetLogicalPrefix())
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "invalid logical prefix %q: %v", req.GetLogicalPrefix(), err)
+	}
+	limit := req.GetLimit()
+	if limit <= 0 {
+		limit = 1000
+	}
+	versions := r.guardianVersions.ListCurrentUnderPrefix(prefix, limit)
+	return &pb.ListGuardianPathsResponse{Versions: versions}, nil
 }
 
 func (r *Router) GetGuardianVersion(ctx context.Context, req *pb.GetGuardianVersionRequest) (*pb.GetGuardianVersionResponse, error) {

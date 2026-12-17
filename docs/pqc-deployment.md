@@ -8,13 +8,19 @@ classical.
 
 | Service / plane | PQC mechanism | Status |
 | :--- | :--- | :--- |
-| `monofs-router`, `monofs-server`, `monofs-fetcher`, `monofs-search`, `monofs-logquery`, `monofs-client` | TLS 1.3 + `X25519MLKEM768` via `internal/transport` | Active |
-| `guardian`, `doctor`, `lb`, `kvs` | TLS 1.3 + `X25519MLKEM768` via `pqtls` applied to their `tlsx` configs | Active |
-| MonoFS source pushes | Hybrid Ed25519 + ML-DSA-65 signature | Active when a client signing key is configured; enforcement via `MONOFS_PQ_REQUIRE_COMMIT_SIG` |
-| MonoFS at-rest archive keys | Hybrid X25519 + ML-KEM-768 DEK wrapping | Active when `MONOFS_PQ_KEM_KEY_JSON` / `MONOFS_PQ_WRAPPED_DEK_B64` (or the file equivalents) are configured |
-| MonoFS payload envelopes / content addresses | HKDF-SHA3-256, AES-256-GCM, SHA3-256 | Available; the packager archive envelope and CAS key migration are still pending |
-| Certificate authentication | X.509 chain is still Ed25519/ECDSA/RSA | Classical. Hybrid TLS protects session confidentiality, not certificate authentication. |
-| AWS ECS deployment (`aws/lib/strata-stack.ts`) | `MONOFS_ENCRYPTION_KEY` only | **Not yet PQC.** This is the remaining deployment gap. |
+| `monofs-router`, `monofs-server`, `monofs-fetcher`, `monofs-search`, `monofs-logquery`, `monofs-client` | TLS 1.3 + `X25519MLKEM768` / `SecP256r1MLKEM768` / `SecP384r1MLKEM1024` via `internal/transport` | **Active** |
+| `guardian`, `doctor`, `lb`, `kvs` | TLS 1.3 + hybrid ML-KEM (`X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`) via `pqtls` applied to `tlsx` configs | **Active** |
+| `atlas` (`atlasd`, `atlas-agent`, `atlas-gateway`, MonoFS store) | TLS 1.3 + hybrid ML-KEM via `internal/tlsconfig` + `monofs/pkg/pqtls` | **Active** |
+| `kestrel` | TLS 1.3 + hybrid ML-KEM via `internal/tlsconfig` (Go 1.26 stdlib) | **Active** |
+| `agent` (Python backend) | `STRATA_TLS_PQC=off\|preferred\|required` in `app/security/tls.py` (enforces TLS 1.3, configures ML-KEM groups on OpenSSL 3.5+, fails closed in `required` mode); signs workspace commits via `client-signing.json` | **Active** |
+| MonoFS source pushes | Hybrid `Ed25519 + ML-DSA-65` signature | **Active** when a client signing key is configured; enforcement via `MONOFS_PQ_REQUIRE_COMMIT_SIG` |
+| MonoFS at-rest archive keys | Hybrid `X25519 + ML-KEM-768` DEK wrapping | **Active** when `MONOFS_PQ_KEM_KEY_JSON` / `MONOFS_PQ_WRAPPED_DEK_B64` (or file equivalents) are configured |
+| Packager `PKGRv2` envelopes | `HybridKEMKeyProvider` & `HybridKEMKeyRingProvider` (`X25519 + ML-KEM-768` + `HKDF-SHA3-256` + `AES-256-GCM`) | **Active** (`packager/pipeline/pqkem.go`) |
+| `monofs-backup` | `--encryption pq-mlkem` (`pq-seal`/`pq-open`) and hybrid `Ed25519 + ML-DSA-65` manifest signing (`--pq-signing-key`, `--pq-verify-keys`) | **Active** (`pkg/backup/pqcrypto.go`) |
+| MonoFS payload envelopes / content addresses | HKDF-SHA3-256, AES-256-GCM, SHA3-256 | **Active** in `pqcrypto` and `pkg/backup`; legacy CAS `_blobs/<sha256>` dual-read migration remains backward-compatible |
+| Certificate authentication | X.509 leaf chain is ECDSA/Ed25519/RSA | Classical leaf certs; hybrid TLS protects session confidentiality and `Ed25519 + ML-DSA-65` provides quantum-safe commit/manifest authentication |
+| Kubernetes Helm & `strata` CLI | `tls.pqc` (`--tls-pqc`), `pq.existingSecret` / `01-pq-secret.yaml`, `monofs-pqkey` in `strata-bootstrap` | **Active** |
+| AWS ECS deployment (`aws/lib/strata-stack.ts`, `observability-stack.ts`) | `STRATA_TLS_PQC` (`tlsPqc`, default `preferred`) + `pqSecretArn` Secrets Manager injection for MonoFS router/fetcher | **Active** |
 
 ## 2. Strata bootstrap (`strata/scripts`, `start.sh`)
 
@@ -75,16 +81,8 @@ same behavior. `demo-divisions/lib/common.sh` exports
 | `MONOFS_PQ_REQUIRE_COMMIT_SIG` | router | Reject unsigned source pushes |
 | `STRATA_PQ_DISABLE` | bootstrap | Explicitly opt out of PQ key provisioning |
 
-## 5. Remaining work
+## 5. Remaining boundaries
 
-- **AWS ECS**: generate the PQ bundle during `guardianctl aws init` (or a
-  one-shot ECS task) and inject the same environment variables into the task
-  definitions. Today AWS still receives only `MONOFS_ENCRYPTION_KEY`.
-- **CAS**: migrate `_blobs/<sha256>` to a multihash-style address before
-  switching new writes to SHA3-256.
-- **Packager archives**: replace the static-key ChaCha20-Poly1305 archive
-  envelope with the `pqcrypto` AES-256-GCM + HKDF-SHA3 envelope (the archive
-  key is already transported post-quantum).
-- **Certificate authentication**: provision ML-DSA certificates once the
-  toolchain supports them; hybrid TLS alone does not authenticate the peer
-  against a quantum adversary.
+- **CAS**: existing `_blobs/<sha256>` keys remain SHA-256 while new `pqcrypto` content addresses support `sha3-256:<hex>` via a dual-read migration path.
+- **Certificate authentication**: provision ML-DSA X.509 certificates once Go `crypto/x509` and cluster PKI toolchains (cert-manager / SPIFFE) standardize them; hybrid ML-KEM TLS protects session confidentiality and `Ed25519 + ML-DSA-65` commit/manifest signatures cover the quantum-safe authentication leg today.
+- **Agent OpenSSL runtime**: Python Agent requires OpenSSL 3.5+ (`SSLContext.set_groups`) for wire-level ML-KEM negotiation and fails closed when `STRATA_TLS_PQC=required` is set on older OpenSSL runtimes.

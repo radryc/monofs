@@ -150,6 +150,9 @@ func main() {
 		autoRefreshLeaseName         = flag.String("auto-refresh-lease-name", "monofs-repowatch", "Kubernetes Lease name prefix")
 		autoRefreshLeaseNS           = flag.String("auto-refresh-lease-namespace", os.Getenv("POD_NAMESPACE"), "Kubernetes Lease namespace")
 		localIngestEnabled           = flag.Bool("local-ingest", true, "Allow ingestion from router-local filesystem paths (file ingestion and uploads)")
+		localIngestRoot              = flag.String("local-ingest-root", strings.TrimSpace(os.Getenv("MONOFS_LOCAL_INGEST_ROOT")), "Allowed root directory (comma-separated) for router-local filesystem path ingestion; empty disables direct path ingestion while keeping multipart uploads")
+		gitSourceAllowlist           = flag.String("git-source-allowlist", strings.TrimSpace(firstNonEmpty(os.Getenv("MONOFS_GIT_SOURCE_ALLOWLIST"), os.Getenv("MONOFS_GIT_ALLOWED_HOSTS"), os.Getenv("MONOFS_GIT_ALLOWLIST"))), "Comma-separated hosts/IPs/CIDRs/wildcards allowed as outbound Git ingestion sources (internal hosts otherwise denied)")
+		adminGroups                  = flag.String("admin-groups", strings.TrimSpace(os.Getenv("MONOFS_ADMIN_GROUPS")), "Comma-separated OIDC groups that confer MonoFS administrator rights")
 		// Replication and failover configuration
 		replicationFactor     = flag.Int("replication-factor", 2, "Number of data copies (1=no replication, 2=primary+1 backup, etc.)")
 		rebalanceDelay        = flag.Duration("rebalance-delay", 10*time.Minute, "Wait time before permanent rebalancing after node failure")
@@ -174,6 +177,7 @@ func main() {
 		searchIndexGuardian = flag.Bool("search-index-guardian", strings.EqualFold(strings.TrimSpace(os.Getenv("MONOFS_SEARCH_INDEX_GUARDIAN")), "true"), "Index Guardian-managed partitions in search (default false: no clonable upstream)")
 		ownershipTeamMap    = flag.String("ownership-team-mapping", "", "Path to team->IdP group mapping YAML for OWNERS '@team' handles (optional)")
 		oidcIssuer          = flag.String("oidc-issuer", strings.TrimSpace(os.Getenv("MONOFS_OIDC_ISSUER")), "OIDC issuer URL for SSO token verification")
+		oidcAcceptedIssuers = flag.String("oidc-accepted-issuers", strings.TrimSpace(os.Getenv("MONOFS_OIDC_ACCEPTED_ISSUERS")), "Comma-separated additional OIDC issuers accepted in token iss claims")
 		oidcAudience        = flag.String("oidc-audience", strings.TrimSpace(os.Getenv("MONOFS_OIDC_AUDIENCE")), "Expected OIDC audience for SSO tokens")
 		oidcJWKSURL         = flag.String("oidc-jwks-url", strings.TrimSpace(os.Getenv("MONOFS_OIDC_JWKS_URL")), "OIDC JWKS URL (discovered from issuer when empty)")
 		devDisableAuth      = flag.Bool("insecure-dev-disable-auth", strings.EqualFold(strings.TrimSpace(os.Getenv("MONOFS_INSECURE_DEV_DISABLE_AUTH")), "true"), "Disable all UI/API authentication (development only; insecure)")
@@ -400,6 +404,10 @@ func main() {
 		SearchIndexGuardian:            *searchIndexGuardian,
 		OwnershipGateEnabled:           *ownershipGate,
 		AllowLocalIngest:               *localIngestEnabled,
+		LocalIngestRoot:                strings.TrimSpace(*localIngestRoot),
+		GitSourceAllowlist:             splitCSVList(*gitSourceAllowlist),
+		AdminGroups:                    splitCSVList(*adminGroups),
+		OIDCEnabled:                    strings.TrimSpace(*oidcIssuer) != "",
 		AccessPolicyURL:                strings.TrimSpace(*accessPolicyURL),
 		AccessPolicyFile:               strings.TrimSpace(*accessPolicyFile),
 		AccessPolicyToken:              strings.TrimSpace(*accessPolicyToken),
@@ -585,10 +593,19 @@ func main() {
 	// those connections already use their own transport credentials.
 	var verifiers []authz.TokenVerifier
 	if strings.TrimSpace(*oidcIssuer) != "" && strings.TrimSpace(*oidcAudience) != "" {
+		acceptedIssuers := make([]string, 0, 4)
+		for _, value := range strings.FieldsFunc(*oidcAcceptedIssuers, func(r rune) bool {
+			return r == ',' || r == ' ' || r == '\n' || r == '\t'
+		}) {
+			if trimmed := strings.TrimSpace(value); trimmed != "" {
+				acceptedIssuers = append(acceptedIssuers, trimmed)
+			}
+		}
 		oidcVerifier, oidcErr := authz.NewOIDCVerifier(authz.OIDCConfig{
-			Issuer:   strings.TrimSpace(*oidcIssuer),
-			Audience: strings.TrimSpace(*oidcAudience),
-			JWKSURL:  strings.TrimSpace(*oidcJWKSURL),
+			Issuer:          strings.TrimSpace(*oidcIssuer),
+			AcceptedIssuers: acceptedIssuers,
+			Audience:        strings.TrimSpace(*oidcAudience),
+			JWKSURL:         strings.TrimSpace(*oidcJWKSURL),
 		})
 		if oidcErr != nil {
 			logger.Error("failed to configure OIDC verifier", "error", oidcErr)
@@ -962,6 +979,16 @@ func parsePeerRouters(peersStr string) []router.RouterPeer {
 		peers = append(peers, router.RouterPeer{Name: spec, URL: spec})
 	}
 	return peers
+}
+
+func splitCSVList(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if v := strings.TrimSpace(part); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func parseCSVAddrs(raw string) []string {

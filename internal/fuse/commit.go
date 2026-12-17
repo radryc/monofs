@@ -43,6 +43,46 @@ type CommitOptions struct {
 	AuthorName              string
 	AuthorEmail             string
 	RequestedBranchStrategy string
+	PathPrefix              string
+	PathPrefixes            []string
+}
+
+// commitHasPathScope reports whether CommitOptions restricts staged entries
+// to one or more paths.
+func commitHasPathScope(opts CommitOptions) bool {
+	if strings.TrimSpace(opts.PathPrefix) != "" {
+		return true
+	}
+	for _, p := range opts.PathPrefixes {
+		if strings.TrimSpace(p) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// commitPathInScope reports whether path matches the commit scope.
+func commitPathInScope(opts CommitOptions, path string) bool {
+	prefixes := make([]string, 0, 1+len(opts.PathPrefixes))
+	if p := strings.Trim(strings.TrimSpace(opts.PathPrefix), "/"); p != "" {
+		prefixes = append(prefixes, p)
+	}
+	for _, raw := range opts.PathPrefixes {
+		p := strings.Trim(strings.TrimSpace(raw), "/")
+		if p == "" {
+			return true
+		}
+		prefixes = append(prefixes, p)
+	}
+	if len(prefixes) == 0 {
+		return true
+	}
+	for _, p := range prefixes {
+		if requestedPathMatchesChange(p, path) {
+			return true
+		}
+	}
+	return false
 }
 
 // NewCommitManager creates a new commit manager
@@ -123,7 +163,20 @@ func (cm *CommitManager) CommitChanges(ctx context.Context, opts CommitOptions) 
 	if err != nil {
 		return nil, fmt.Errorf("list staged entries: %w", err)
 	}
+	scoped := commitHasPathScope(opts)
+	if scoped {
+		filtered := stagedEntries[:0]
+		for _, entry := range stagedEntries {
+			if commitPathInScope(opts, entry.Path) {
+				filtered = append(filtered, entry)
+			}
+		}
+		stagedEntries = filtered
+	}
 	if len(stagedEntries) == 0 {
+		if scoped {
+			return nil, fmt.Errorf("no staged source changes in the requested paths; run keg add first")
+		}
 		return nil, fmt.Errorf("no staged source changes; run monofs-session add or monofs-session rm first")
 	}
 
@@ -142,7 +195,13 @@ func (cm *CommitManager) CommitChanges(ctx context.Context, opts CommitOptions) 
 		_ = cm.sessionMgr.DeleteLocalVirtualCommit(localCommit.ID)
 		return nil, err
 	}
-	if err := cm.sessionMgr.ClearStagedEntries(); err != nil {
+	if scoped {
+		for _, entry := range stagedEntries {
+			if err := cm.sessionMgr.DeleteStagedEntry(entry.Path); err != nil {
+				return nil, fmt.Errorf("clear staged entry %s: %w", entry.Path, err)
+			}
+		}
+	} else if err := cm.sessionMgr.ClearStagedEntries(); err != nil {
 		return nil, fmt.Errorf("clear staged entries: %w", err)
 	}
 

@@ -127,10 +127,32 @@ type RouterConfig struct {
 	AutoRefreshOwner       string // only this router name runs the worker; empty = all
 
 	// AllowLocalIngest permits ingestion from router-local filesystem paths
-	// (ingestion_type=file, including multipart uploads). Enabled by default so
-	// development changes can be ingested without a repository push; set false
-	// on hardened routers.
+	// and multipart uploads (ingestion_type=file). Multipart uploads are
+	// confined to router-managed temp dirs. Direct filesystem path ingestion
+	// additionally requires LocalIngestRoot to be configured and the caller to
+	// be an administrator.
 	AllowLocalIngest bool
+
+	// LocalIngestRoot restricts direct router-local filesystem path ingestion
+	// to directories beneath this root (comma-separated roots are supported).
+	// Empty disables arbitrary filesystem path ingestion while keeping
+	// multipart uploads working.
+	LocalIngestRoot string
+
+	// GitSourceAllowlist lists hosts, host:port values, wildcards, IPs, or
+	// CIDRs explicitly permitted as outbound Git ingestion sources, including
+	// internal/loopback destinations. Internal destinations remain blocked by
+	// default.
+	GitSourceAllowlist []string
+
+	// AdminGroups lists OIDC group names that confer MonoFS administrator
+	// rights (control-plane mutations and access to all repositories).
+	AdminGroups []string
+
+	// OIDCEnabled records whether OIDC login/authentication is configured.
+	// When true, authenticated non-admin callers are denied control-plane
+	// endpoints and repositories unless an access policy grants access.
+	OIDCEnabled bool
 
 	// Replication and failover configuration
 	ReplicationFactor         int           // Number of copies (primary + backups), default: 2
@@ -219,6 +241,7 @@ func DefaultRouterConfig() RouterConfig {
 		GracefulFailoverDelay:          60 * time.Second, // 60 seconds for planned restarts
 		GuardianIngestTimeout:          5 * time.Minute,  // 5 minutes for large guardian file batches
 		AllowLocalIngest:               true,             // Local filesystem ingestion is on unless explicitly disabled
+		LocalIngestRoot:                "",               // Direct path ingestion disabled until a root is configured
 		AutoRefreshInterval:            1 * time.Minute,
 		AutoRefreshMaxInterval:         1 * time.Hour,
 		AutoRefreshConcurrency:         4,
@@ -306,8 +329,10 @@ type Router struct {
 	searchReindexDebounceMu sync.Mutex
 	searchReindexDebounce   map[string]*time.Timer
 
-	// Ingestion whitelist
-	whitelist *whitelistStore
+	// Ingestion whitelist (replicated through the shared KVS when available)
+	whitelist         *whitelistStore
+	whitelistSyncMu   sync.Mutex
+	whitelistSyncedAt time.Time
 
 	// Fetcher cluster integration (for monitoring)
 	fetcherMu           sync.RWMutex
@@ -1742,6 +1767,7 @@ func (r *Router) QueryDuckDBSQL(ctx context.Context, req *pb.QueryDuckDBSQLReque
 		return nil, fmt.Errorf("query duckdb sql failed on all nodes: %w", firstErr)
 	}
 	results := make([]nodeResult, len(nodes))
+	errs := make([]error, len(nodes))
 	var wg sync.WaitGroup
 	for i, node := range nodes {
 		wg.Add(1)
@@ -1750,6 +1776,7 @@ func (r *Router) QueryDuckDBSQL(ctx context.Context, req *pb.QueryDuckDBSQLReque
 			results[i] = nodeResult{NodeID: node.id, Address: node.address}
 			resp, err := node.client.QueryDuckDBSQL(ctx, req)
 			if err != nil {
+				errs[i] = err
 				results[i].Error = err.Error()
 				return
 			}
@@ -1757,6 +1784,24 @@ func (r *Router) QueryDuckDBSQL(ctx context.Context, req *pb.QueryDuckDBSQLReque
 		}(i, node)
 	}
 	wg.Wait()
+
+	// If every node failed, surface the node error (preserving gRPC status,
+	// e.g. ResourceExhausted when the isolated SQL worker queue is full)
+	// instead of returning HTTP 200 with a list of per-node errors.
+	firstErr := error(nil)
+	allFailed := true
+	for _, err := range errs {
+		if err == nil {
+			allFailed = false
+			continue
+		}
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
+	if allFailed && firstErr != nil {
+		return nil, firstErr
+	}
 
 	data, err := json.Marshal(map[string]any{"nodes": results})
 	if err != nil {

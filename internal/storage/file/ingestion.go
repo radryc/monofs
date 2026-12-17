@@ -14,8 +14,30 @@ import (
 	"github.com/go-git/go-git/v6"
 
 	gitpkg "github.com/radryc/monofs/internal/git"
+	"github.com/radryc/monofs/internal/sourceguard"
 	"github.com/radryc/monofs/internal/storage"
 )
+
+const (
+	localIngestRootsConfigKey = "local_ingest_roots"
+	managedUploadConfigKey    = "monofs_managed_upload"
+)
+
+func validateConfiguredSource(sourceURL string, config map[string]string) error {
+	if config == nil {
+		return nil
+	}
+	rawRoots, enforced := config[localIngestRootsConfigKey]
+	if !enforced {
+		return nil
+	}
+	if config[managedUploadConfigKey] == "1" {
+		_, err := sourceguard.ValidateManagedUploadDir(sourceURL)
+		return err
+	}
+	_, err := sourceguard.ValidateLocalDir(sourceURL, sourceguard.SplitList(rawRoots))
+	return err
+}
 
 type FileIngestionBackend struct {
 	repoMgr      *gitpkg.RepoManager
@@ -37,6 +59,9 @@ func (f *FileIngestionBackend) Type() storage.IngestionType {
 }
 
 func (f *FileIngestionBackend) Validate(ctx context.Context, sourceURL string, config map[string]string) error {
+	if err := validateConfiguredSource(sourceURL, config); err != nil {
+		return err
+	}
 	info, err := os.Stat(sourceURL)
 	if err != nil {
 		return fmt.Errorf("cannot access path %q: %w", sourceURL, err)
@@ -48,6 +73,9 @@ func (f *FileIngestionBackend) Validate(ctx context.Context, sourceURL string, c
 }
 
 func (f *FileIngestionBackend) Initialize(ctx context.Context, sourceURL string, config map[string]string) error {
+	if err := validateConfiguredSource(sourceURL, config); err != nil {
+		return err
+	}
 	f.sourceDir = sourceURL
 
 	f.repoID = config["repo_id"]

@@ -118,7 +118,7 @@ const navItems = [
           <CommandPalette />
           <span v-if="currentUser" class="hidden md:inline text-xs text-slate-400 truncate" title="Signed in">{{ currentUser }}</span>
           <ThemePicker />
-          <a href="/auth/logout" class="text-xs font-medium text-slate-400 hover:text-slate-200 no-underline" title="Sign out">Sign out</a>
+          <a href="/auth/logout" class="text-xs font-medium text-slate-400 hover:text-slate-200 no-underline whitespace-nowrap" title="Sign out">Sign out</a>
         </div>
       </header>
       <div class="p-6 lg:p-8 max-w-[1600px]">

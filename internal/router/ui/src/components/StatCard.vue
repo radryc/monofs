@@ -78,12 +78,12 @@ const resolvedIcon = computed(() =>
 </script>
 
 <template>
-  <div class="bg-slate-900/60 backdrop-blur-sm border border-slate-700/40 rounded-lg px-3 py-2.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+  <div class="bg-slate-900/60 backdrop-blur-sm border border-slate-700/40 rounded-lg px-3 py-2.5 flex flex-col gap-1.5 min-w-0">
     <div class="flex items-center gap-1.5 min-w-0">
       <component v-if="resolvedIcon" :is="resolvedIcon" class="w-4 h-4 shrink-0 text-slate-400" aria-hidden="true" />
-      <div class="text-xs text-slate-400 truncate">{{ label }}</div>
+      <div class="text-xs text-slate-400 truncate" :title="label">{{ label }}</div>
     </div>
-    <div class="text-lg font-bold text-slate-100 leading-none shrink-0">{{ value }}</div>
-    <div v-if="sub" class="basis-full text-xs text-slate-500 truncate">{{ sub }}</div>
+    <div class="text-lg font-bold text-slate-100 leading-none break-words">{{ value }}</div>
+    <div v-if="sub" class="text-xs text-slate-500 truncate" :title="sub">{{ sub }}</div>
   </div>
 </template>

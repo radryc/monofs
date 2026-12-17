@@ -42,6 +42,7 @@ func Apply(cfg *tls.Config) (*tls.Config, error) {
 		cfg.CurvePreferences = []tls.CurveID{
 			tls.X25519MLKEM768,
 			tls.SecP256r1MLKEM768,
+			tls.SecP384r1MLKEM1024,
 			tls.X25519,
 			tls.CurveP256,
 		}
@@ -50,6 +51,7 @@ func Apply(cfg *tls.Config) (*tls.Config, error) {
 		cfg.CurvePreferences = []tls.CurveID{
 			tls.X25519MLKEM768,
 			tls.SecP256r1MLKEM768,
+			tls.SecP384r1MLKEM1024,
 		}
 	default:
 		return nil, fmt.Errorf("pqtls: invalid STRATA_TLS_PQC %q (want off, preferred or required)", Policy())

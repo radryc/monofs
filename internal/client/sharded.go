@@ -59,6 +59,7 @@ type ShardedClient struct {
 	version           string
 	registered        bool
 	token             string
+	tokenSource       TokenSource
 	transport         transport.Config
 	heartbeatInterval time.Duration
 	stopHeartbeat     chan struct{}
@@ -92,6 +93,10 @@ type ShardedClientConfig struct {
 	// Token is the bearer token presented to cluster services (storage
 	// nodes verify it and enforce the repo-managed access policy).
 	Token string
+
+	// TokenSource, when set, supplies a fresh bearer token per RPC (used by
+	// keg mounts so OIDC tokens can refresh without restarting the client).
+	TokenSource TokenSource
 
 	// Transport carries the resolved STRATA_TLS_* contract for router and
 	// node connections. The zero value is plaintext.
@@ -131,6 +136,7 @@ func NewShardedClient(ctx context.Context, cfg ShardedClientConfig) (*ShardedCli
 		mountPoint:           cfg.MountPoint,
 		writable:             cfg.Writable,
 		token:                cfg.Token,
+		tokenSource:          resolveTokenSource(cfg.TokenSource, cfg.Token),
 		transport:            cfg.Transport,
 		version:              cfg.Version,
 		heartbeatInterval:    30 * time.Second, // Default, may be overridden by router
@@ -143,7 +149,7 @@ func NewShardedClient(ctx context.Context, cfg ShardedClientConfig) (*ShardedCli
 	}
 	routerDialOpts := append([]grpc.DialOption{
 		transportOpt,
-	}, bearerDialOptions(cfg.Token)...)
+	}, bearerSourceDialOptions(resolveTokenSource(cfg.TokenSource, cfg.Token))...)
 	routerConn, err := grpc.NewClient(cfg.RouterAddr, routerDialOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("connect to router: %w", err)
@@ -214,6 +220,7 @@ func NewDisconnectedClient(cfg ShardedClientConfig) *ShardedClient {
 		mountPoint:           cfg.MountPoint,
 		writable:             cfg.Writable,
 		token:                cfg.Token,
+		tokenSource:          resolveTokenSource(cfg.TokenSource, cfg.Token),
 		transport:            cfg.Transport,
 		version:              cfg.Version,
 		heartbeatInterval:    30 * time.Second,
@@ -274,7 +281,7 @@ func (sc *ShardedClient) attemptConnection() {
 		return
 	}
 	routerConn, err := grpc.NewClient(sc.routerAddr,
-		transportOpt,
+		append([]grpc.DialOption{transportOpt}, bearerSourceDialOptions(sc.tokenSource)...)...,
 	)
 	if err != nil {
 		sc.mu.Lock()
@@ -472,7 +479,7 @@ func (sc *ShardedClient) refreshClusterInfo(ctx context.Context) error {
 			}
 			nodeDialOpts := append([]grpc.DialOption{
 				transportOpt,
-			}, bearerDialOptions(sc.token)...)
+			}, bearerSourceDialOptions(sc.tokenSource)...)
 			conn, err := grpc.NewClient(node.Address, nodeDialOpts...)
 			if err != nil {
 				// Log error but continue with other nodes

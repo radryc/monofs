@@ -164,6 +164,44 @@ func TestOIDCVerifyWrongIssuer(t *testing.T) {
 	}
 }
 
+func TestOIDCVerifyAcceptedAlternateIssuer(t *testing.T) {
+	idp := newTestIDP(t)
+	base := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	const externalIssuer = "https://public.example.com/application/o/monofs/"
+	v, err := NewOIDCVerifier(OIDCConfig{
+		Issuer:          testIssuer,
+		AcceptedIssuers: []string{externalIssuer},
+		Audience:        testAudience,
+		JWKSURL:         idp.server.URL + "/jwks",
+		now:             fixedClock(base),
+	})
+	if err != nil {
+		t.Fatalf("new verifier: %v", err)
+	}
+
+	for _, issuer := range []string{testIssuer, externalIssuer} {
+		raw := idp.sign(t, jwt.Claims{
+			Issuer:   issuer,
+			Subject:  "alice",
+			Audience: jwt.Audience{testAudience},
+			Expiry:   jwt.NewNumericDate(base.Add(time.Hour)),
+		}, nil)
+		if _, err := v.Verify(context.Background(), raw); err != nil {
+			t.Fatalf("Verify with issuer %q: %v", issuer, err)
+		}
+	}
+
+	raw := idp.sign(t, jwt.Claims{
+		Issuer:   "https://evil.example.com/application/o/monofs/",
+		Subject:  "alice",
+		Audience: jwt.Audience{testAudience},
+		Expiry:   jwt.NewNumericDate(base.Add(time.Hour)),
+	}, nil)
+	if _, err := v.Verify(context.Background(), raw); err == nil {
+		t.Fatal("expected error for issuer outside the accepted list")
+	}
+}
+
 func TestOIDCGroupsAsSpaceDelimitedString(t *testing.T) {
 	idp := newTestIDP(t)
 	base := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)

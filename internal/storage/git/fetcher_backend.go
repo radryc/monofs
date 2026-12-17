@@ -6,12 +6,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
 	gogit "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/radryc/monofs/internal/sourceguard"
 	"github.com/radryc/monofs/internal/storage"
 )
 
@@ -238,6 +240,9 @@ func (gb *GitBackend) Stats() storage.BackendStats {
 
 // getOrCloneRepo returns a cached repo or clones it.
 func (gb *GitBackend) getOrCloneRepo(ctx context.Context, repoURL, branch string) (*cachedRepo, error) {
+	if err := gb.validateSource(ctx, repoURL); err != nil {
+		return nil, err
+	}
 	gb.mu.RLock()
 	cached, ok := gb.repos[repoURL]
 	gb.mu.RUnlock()
@@ -283,6 +288,19 @@ func (gb *GitBackend) getOrCloneRepo(ctx context.Context, repoURL, branch string
 	gb.repos[repoURL] = cached
 
 	return cached, nil
+}
+
+func (gb *GitBackend) validateSource(ctx context.Context, repoURL string) error {
+	if sourceguard.LooksLikeLocalPath(repoURL) || strings.HasPrefix(strings.ToLower(strings.TrimSpace(repoURL)), "file://") {
+		return nil
+	}
+	var configured []string
+	if gb.config.Extra != nil {
+		configured = sourceguard.SplitList(gb.config.Extra["git_source_allowlist"])
+	}
+	allowed := sourceguard.MergeLists(configured, sourceguard.ListFromEnv(
+		"MONOFS_GIT_SOURCE_ALLOWLIST", "MONOFS_GIT_ALLOWED_HOSTS", "MONOFS_GIT_ALLOWLIST"))
+	return sourceguard.ValidateGitSourceURL(ctx, repoURL, allowed)
 }
 
 func (gb *GitBackend) fetchLatest(ctx context.Context, cached *cachedRepo, branch string) error {

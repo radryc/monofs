@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func TestMergePeerRepositoriesMergesWatcherState(t *testing.T) {
@@ -96,6 +97,53 @@ func TestMergePeerRepositoriesSkipsWhenMarked(t *testing.T) {
 	r.mergePeerRepositories(req, data)
 	if len(data.Repositories) != 1 {
 		t.Fatalf("data = %+v", data)
+	}
+}
+
+func TestPeerMergeRepositoriesDoesNotBlockOnUIWorker(t *testing.T) {
+	r := NewRouter(DefaultRouterConfig(), nil)
+	defer r.Close()
+	// Deliberately do not call r.Start/handleUIRequests: a peer-merge request
+	// must never enqueue work on the shared UI worker.
+	req := httptest.NewRequest(http.MethodGet, "/api/repositories", nil)
+	req.Header.Set("X-MonoFS-Peer-Merge", "1")
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		r.handleRepositoriesList(rec, req)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("peer-merge repositories request blocked on UI worker")
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	var data RepositoriesData
+	if err := json.Unmarshal(rec.Body.Bytes(), &data); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if data.Repositories == nil {
+		t.Fatalf("expected JSON repositories array, got %s", rec.Body.String())
+	}
+}
+
+func TestFetchRouterRepositoriesMarksPeerMerge(t *testing.T) {
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Header.Get("X-MonoFS-Peer-Merge") != "1" {
+			t.Errorf("peer-merge header = %q, want 1", req.Header.Get("X-MonoFS-Peer-Merge"))
+		}
+		_ = json.NewEncoder(w).Encode(RepositoriesData{Repositories: []map[string]any{{"storage_id": "sid"}}})
+	}))
+	defer peer.Close()
+	data, err := fetchRouterRepositories(peer.Client(), peer.URL, "")
+	if err != nil {
+		t.Fatalf("fetchRouterRepositories: %v", err)
+	}
+	if len(data.Repositories) != 1 || data.Repositories[0]["storage_id"] != "sid" {
+		t.Fatalf("repositories = %+v", data.Repositories)
 	}
 }
 

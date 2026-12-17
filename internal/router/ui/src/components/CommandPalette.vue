@@ -110,7 +110,7 @@ defineExpose({ show })
 </script>
 
 <template>
-  <button type="button" class="s-btn s-btn-ghost hidden sm:inline-flex" title="Quick jump (Ctrl/Cmd-K)" @click="show">
+  <button type="button" class="s-btn s-btn-ghost hidden sm:inline-flex app-topbar__command" title="Quick jump (Ctrl/Cmd-K)" @click="show">
     <Search class="w-4 h-4" />
     <span class="hidden sm:inline">Quick jump</span>
     <kbd class="s-kbd">⌘K</kbd>

@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -22,6 +23,7 @@ import (
 	"github.com/radryc/monofs/internal/cache"
 	"github.com/radryc/monofs/internal/client"
 	monofuse "github.com/radryc/monofs/internal/fuse"
+	"github.com/radryc/monofs/internal/kegauth"
 	"github.com/radryc/monofs/internal/pqcrypto"
 	"github.com/radryc/monofs/internal/transport"
 )
@@ -66,6 +68,7 @@ func main() {
 	rpcTimeout := flag.Duration("rpc-timeout", 10*time.Second, "Timeout for RPC calls to nodes")
 	clientID := flag.String("client-id", "", "Persistent client identifier (default: auto-generated and stored in ~/.monofs/client-id)")
 	token := flag.String("token", strings.TrimSpace(os.Getenv("MONOFS_TOKEN")), "Bearer token presented to cluster services (defaults to MONOFS_TOKEN); required on policy-enforcing clusters")
+	tokenFile := flag.String("token-file", strings.TrimSpace(os.Getenv("KEG_CREDENTIALS_FILE")), "Path to a keg credentials JSON file used for SSO bearer tokens (refreshed automatically)")
 	showVersion := flag.Bool("version", false, "Print version information and exit")
 
 	var includeGlobs csvFlag
@@ -191,6 +194,7 @@ func main() {
 		logger.With("component", "sharded-client"),
 		*useExternalAddrs,
 		*token,
+		*tokenFile,
 		tlsTransport,
 	)
 	c, err := client.NewShardedClient(ctx, clientCfg)
@@ -483,9 +487,10 @@ func newShardedClientConfig(
 	logger *slog.Logger,
 	useExternalAddresses bool,
 	token string,
+	tokenFile string,
 	tr transport.Config,
 ) client.ShardedClientConfig {
-	return client.ShardedClientConfig{
+	cfg := client.ShardedClientConfig{
 		RouterAddr:           routerAddr,
 		ClientID:             clientID,
 		RefreshInterval:      30 * time.Second,
@@ -497,6 +502,12 @@ func newShardedClientConfig(
 		Token:                token,
 		Transport:            tr,
 	}
+	if strings.TrimSpace(tokenFile) != "" {
+		provider := kegauth.NewTokenProvider(strings.TrimSpace(tokenFile))
+		provider.HTTPClient = &http.Client{Timeout: 15 * time.Second}
+		cfg.TokenSource = provider
+	}
+	return cfg
 }
 
 func workspaceGitStateDir(overlayDir string) string {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-git/go-git/v6"
 	gitpkg "github.com/radryc/monofs/internal/git"
+	"github.com/radryc/monofs/internal/sourceguard"
 	"github.com/radryc/monofs/internal/storage"
 )
 
@@ -51,7 +52,7 @@ func (g *GitIngestionBackend) Initialize(ctx context.Context, sourceURL string, 
 
 	// Create temporary repo manager for ingestion
 	tmpDir := "/tmp/monofs-ingestion-" + g.repoID
-	repoMgr, err := gitpkg.NewRepoManager(tmpDir)
+	repoMgr, err := gitpkg.NewRepoManager(tmpDir, gitpkg.WithAllowedHosts(gitAllowlistFromConfig(config)))
 	if err != nil {
 		return fmt.Errorf("failed to create repo manager: %w", err)
 	}
@@ -78,7 +79,7 @@ func (g *GitIngestionBackend) Initialize(ctx context.Context, sourceURL string, 
 
 func (g *GitIngestionBackend) Validate(ctx context.Context, sourceURL string, config map[string]string) error {
 	// Try to detect default branch
-	tmpMgr, err := gitpkg.NewRepoManager("/tmp/monofs-validate")
+	tmpMgr, err := gitpkg.NewRepoManager("/tmp/monofs-validate", gitpkg.WithAllowedHosts(gitAllowlistFromConfig(config)))
 	if err != nil {
 		return err
 	}
@@ -167,6 +168,15 @@ func (g *GitIngestionBackend) Cleanup() error {
 		return g.repoMgr.CleanupRepo(g.repoID)
 	}
 	return nil
+}
+
+func gitAllowlistFromConfig(config map[string]string) []string {
+	var configured []string
+	if config != nil {
+		configured = sourceguard.SplitList(config["git_source_allowlist"])
+	}
+	return sourceguard.MergeLists(configured, sourceguard.ListFromEnv(
+		"MONOFS_GIT_SOURCE_ALLOWLIST", "MONOFS_GIT_ALLOWED_HOSTS", "MONOFS_GIT_ALLOWLIST"))
 }
 
 func normalizeRepoID(repoURL string) string {

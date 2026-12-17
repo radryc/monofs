@@ -55,6 +55,9 @@ service MonoFSRouter {
     rpc UpsertGuardianPathsStream(stream GuardianPathWriteChunk) returns (UpsertGuardianPathsResponse);
     rpc DeleteGuardianPaths(DeleteGuardianPathsRequest) returns (DeleteGuardianPathsResponse);
     rpc ListGuardianVersions(ListGuardianVersionsRequest) returns (ListGuardianVersionsResponse);
+    // ListGuardianPaths returns the current non-tombstone version for every
+    // managed logical path under a prefix (used by Atlas /atlas/v1 state).
+    rpc ListGuardianPaths(ListGuardianPathsRequest) returns (ListGuardianPathsResponse);
     rpc GetGuardianVersion(GetGuardianVersionRequest) returns (GetGuardianVersionResponse);
     // ReadGuardianPath returns a consistent content+version pair. It verifies
     // the content hash against the authoritative version record.
@@ -1321,6 +1324,16 @@ message ListGuardianVersionsRequest {
 message ListGuardianVersionsResponse {
     repeated GuardianFileVersion versions = 1;
     string next_page_token = 2;
+}
+
+message ListGuardianPathsRequest {
+    string guardian_token = 1;
+    string logical_prefix = 2;
+    int32 limit = 3;
+}
+
+message ListGuardianPathsResponse {
+    repeated GuardianFileVersion versions = 1;
 }
 
 message GetGuardianVersionRequest {

@@ -139,8 +139,14 @@ const heroStats = computed(() => [
   {
     icon: HardDrive,
     label: 'Cache hit rate',
-    value: fetcherStats.value ? `${((fetcherStats.value.aggregated_hit_rate || 0) * 100).toFixed(1)}%` : '-',
-    sub: fetcherStats.value ? `${formatNumber(fetcherStats.value.total_bytes_fetched || 0)} fetched` : 'Fetcher telemetry unavailable',
+    value: fetcherStats.value && (fetcherStats.value.total_bytes_fetched || 0) > 0
+      ? `${((fetcherStats.value.aggregated_hit_rate || 0) * 100).toFixed(1)}%`
+      : '-',
+    sub: fetcherStats.value
+      ? ((fetcherStats.value.total_bytes_fetched || 0) > 0
+          ? `${formatNumber(fetcherStats.value.total_bytes_fetched || 0)} fetched`
+          : 'No external fetches yet')
+      : 'Fetcher telemetry unavailable',
   },
   {
     icon: Package,
@@ -155,12 +161,12 @@ const secondaryStats = computed(() => [
   { icon: Network, label: 'MetaStore nodes', value: loading.value ? '…' : totalNodes.value },
   { icon: Monitor, label: 'Clients', value: clients.value?.clients?.filter(c => c.state === 1)?.length ?? '-' },
   { icon: RefreshCw, label: 'Fetchers', value: fetcherStats.value ? `${fetcherStats.value.healthy_fetchers}/${fetcherStats.value.total_fetchers}` : '-' },
-  { icon: Search, label: 'Search indexes', value: searchStats.value?.total_indexes ?? '-' },
+  { icon: Search, label: 'Search indexes', value: searchStats.value ? (searchStats.value.total_indexes ?? 0) : '-' },
   { icon: ChartColumn, label: 'Total searches', value: searchStats.value ? formatNumber(searchStats.value.searches_total) : '-' },
   { icon: Zap, label: 'Avg search', value: searchStats.value ? `${searchStats.value.avg_search_duration_ms?.toFixed(0) ?? 0}ms` : '-' },
-  { icon: Download, label: 'Data fetched', value: fetcherStats.value ? formatBytes(fetcherStats.value.total_bytes_fetched || 0) : '-' },
+  { icon: Download, label: 'Fetched from origin', value: fetcherStats.value ? formatBytes(fetcherStats.value.total_bytes_fetched || 0) : '-' },
   { icon: ShieldCheck, label: 'Active failovers', value: statusMetrics.value.failovers_active ?? '-' },
-  { icon: ScrollText, label: 'Workspace WAL', value: statusMetrics.value.workspace_wal_enabled === 1 ? 'enabled' : 'memory' },
+  { icon: ScrollText, label: 'Workspace WAL', value: statusMetrics.value.workspace_wal_enabled === 1 ? 'On-disk' : 'In-memory' },
 ])
 
 const attentionCount = computed(() => {
@@ -311,7 +317,7 @@ function shortHash(value: string | undefined): string {
     </div>
 
     <!-- Secondary metrics -->
-    <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-2 mb-6">
+    <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-2 mb-6">
       <StatCard v-for="stat in secondaryStats" :key="stat.label" :icon="stat.icon" :label="stat.label" :value="stat.value" />
     </div>
 
@@ -361,7 +367,7 @@ function shortHash(value: string | undefined): string {
           </div>
         </div>
       </template>
-      <div v-if="dedupedNodes.length" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-2 p-3">
+      <div v-if="dedupedNodes.length" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-2 p-3">
         <div v-for="node in dedupedNodes" :key="node.id"
           class="rounded-lg border px-3 py-2.5 flex flex-col gap-1.5 transition-colors text-xs"
           :class="node.healthy ? 'bg-slate-800/40 border-slate-700/40' : 'bg-rose-950/20 border-rose-700/30'">
@@ -381,7 +387,7 @@ function shortHash(value: string | undefined): string {
           <div>
             <div class="flex items-center justify-between gap-1 mb-0.5">
               <span class="text-slate-500">Disk</span>
-              <span v-if="node.disk_total" class="text-slate-300">
+              <span v-if="node.disk_total" class="text-slate-300 whitespace-nowrap tabular-nums">
                 {{ formatBytes(node.disk_used) }} / {{ formatBytes(diskFree(node)) }}
                 <span class="text-slate-500">({{ Math.round((node.disk_used / node.disk_total) * 100) }}%)</span>
               </span>
@@ -496,7 +502,7 @@ function shortHash(value: string | undefined): string {
     <!-- Bottom row: Cluster health + Fetcher cluster + Search + Recent Activity -->
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
       <!-- Cluster Health -->
-      <DataCard :loading="loading">
+      <DataCard :loading="loading" class="min-w-0">
         <template #header>
           <h2 class="text-sm font-semibold text-slate-200">Cluster Health</h2>
         </template>
@@ -510,7 +516,7 @@ function shortHash(value: string | undefined): string {
       </DataCard>
 
       <!-- Fetcher Cluster -->
-      <DataCard :loading="loading">
+      <DataCard :loading="loading" class="min-w-0">
         <template #header>
           <h2 class="text-sm font-semibold text-slate-200">Fetcher Cluster</h2>
         </template>
@@ -521,7 +527,7 @@ function shortHash(value: string | undefined): string {
           </div>
           <div class="flex justify-between">
             <span class="text-slate-500">Cache Hit</span>
-            <span class="text-slate-300 font-medium tabular-nums">{{ fetcherStats ? `${((fetcherStats.aggregated_hit_rate || 0) * 100).toFixed(1)}%` : '-' }}</span>
+            <span class="text-slate-300 font-medium tabular-nums">{{ fetcherStats && (fetcherStats.total_bytes_fetched || 0) > 0 ? `${((fetcherStats.aggregated_hit_rate || 0) * 100).toFixed(1)}%` : '-' }}</span>
           </div>
           <div class="flex justify-between">
             <span class="text-slate-500">Data Served</span>
@@ -531,14 +537,14 @@ function shortHash(value: string | undefined): string {
       </DataCard>
 
       <!-- Search Engine -->
-      <DataCard :loading="loading">
+      <DataCard :loading="loading" class="min-w-0">
         <template #header>
           <h2 class="text-sm font-semibold text-slate-200">Search Engine</h2>
         </template>
         <div class="px-6 py-5 space-y-2.5 text-xs">
           <div class="flex justify-between">
             <span class="text-slate-500">Indexes</span>
-            <span class="text-slate-300 font-medium tabular-nums">{{ searchStats?.total_indexes ?? '-' }}</span>
+            <span class="text-slate-300 font-medium tabular-nums">{{ searchStats ? (searchStats.total_indexes ?? 0) : '-' }}</span>
           </div>
           <div class="flex justify-between">
             <span class="text-slate-500">Searches</span>
@@ -552,7 +558,7 @@ function shortHash(value: string | undefined): string {
       </DataCard>
 
       <!-- Recent Activity -->
-      <DataCard :loading="loading">
+      <DataCard :loading="loading" class="min-w-0">
         <template #header>
           <h2 class="text-sm font-semibold text-slate-200">Recent Activity</h2>
         </template>
@@ -561,7 +567,7 @@ function shortHash(value: string | undefined): string {
             class="px-4 py-3 text-xs">
             <div class="text-slate-300 truncate">{{ repo.repo_url || repo.repo_id }}</div>
             <div class="flex justify-between mt-1">
-              <span class="text-slate-500">{{ formatNumber(repo.files_count) }} files</span>
+              <span class="text-slate-500">{{ formatNumber(repo.files_count) }} {{ repo.files_count === 1 ? 'file' : 'files' }}</span>
               <span class="text-slate-500">{{ timeAgoUnix(repo.ingested_at) }}</span>
             </div>
           </div>

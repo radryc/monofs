@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/radryc/monofs/internal/metastore"
+	"github.com/radryc/monofs/internal/pqcrypto"
 	"github.com/radryc/monofs/pkg/backup"
 )
 
@@ -52,6 +53,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return uploadCommand(args[1:], stdout, stderr)
 	case "guardian-snapshot":
 		return guardianSnapshotCommand(args[1:], stdout, stderr)
+	case "pq-seal":
+		return pqSealCommand(args[1:], stdout, stderr)
+	case "pq-open":
+		return pqOpenCommand(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		usage(stdout)
 		return 0
@@ -66,20 +71,22 @@ func usage(w io.Writer) {
 	fmt.Fprint(w, `usage:
   monofs-backup catalog [--format json]
   monofs-backup manifest --dir DIR --id ID --unit name=path [--unit ...]
-      [--encryption age|kms] [--daily 7] [--weekly 4] [--monthly 6] [--out file]
-  monofs-backup verify --manifest FILE --dir DIR
+      [--encryption pq-mlkem|age|kms] [--pq-signing-key FILE] [--daily 7] [--weekly 4] [--monthly 6] [--out file]
+  monofs-backup verify --manifest FILE --dir DIR [--pq-verify-keys FILE]
   monofs-backup restore-plan --manifest FILE [--format json]
-  monofs-backup restore --manifest FILE --dir DIR --target DIR [--force] [--out report.json]
+  monofs-backup restore --manifest FILE --dir DIR --target DIR [--pq-verify-keys FILE] [--force] [--out report.json]
   monofs-backup worker --dir DIR --out DIR [--unit name=path ...]
       [--sqlite-unit name=/path/to.db ...] [--interval 24h]
-      [--keep 10] [--encryption age|kms] [--key-id ID] [--once]
-  monofs-backup drill --manifest FILE --dir DIR [--secret KEY] [--out file]
+      [--keep 10] [--encryption pq-mlkem|age|kms] [--key-id ID] [--pq-signing-key FILE] [--once]
+  monofs-backup drill --manifest FILE --dir DIR [--pq-verify-keys FILE] [--secret KEY] [--out file]
   monofs-backup verify-chain --dir MANIFEST_DIR
   monofs-backup upload --dir MANIFEST_DIR --bucket BUCKET [--prefix P]
       [--region R] [--endpoint URL]
       [--object-lock-mode GOVERNANCE|COMPLIANCE --object-lock-until 8760h|RFC3339]
   monofs-backup guardian-snapshot --checkpoint DIR --out FILE
       [--prefix guardian] [--prefix guardian-system]
+  monofs-backup pq-seal --pub KEM_PUB_JSON --in FILE --out FILE [--aad STR]
+  monofs-backup pq-open --key KEM_PRIV_JSON --in FILE --out FILE [--aad STR]
 `)
 }
 
@@ -106,8 +113,9 @@ func manifestCommand(args []string, stdout, stderr io.Writer) int {
 	flags.SetOutput(stderr)
 	dir := flags.String("dir", "", "backup root (required)")
 	id := flags.String("id", "", "manifest id (required)")
-	encryption := flags.String("encryption", "age", "age|kms")
+	encryption := flags.String("encryption", "age", "pq-mlkem|age|kms")
 	keyID := flags.String("key-id", "", "encryption key id")
+	pqSigningKey := flags.String("pq-signing-key", "", "hybrid Ed25519+ML-DSA-65 signing key JSON")
 	daily := flags.Int("daily", 7, "daily retention")
 	weekly := flags.Int("weekly", 4, "weekly retention")
 	monthly := flags.Int("monthly", 6, "monthly retention")
@@ -145,6 +153,17 @@ func manifestCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "invalid manifest: %v\n", err)
 		return 1
 	}
+	if strings.TrimSpace(*pqSigningKey) != "" {
+		signer, err := pqcrypto.LoadSignerFile(*pqSigningKey)
+		if err != nil {
+			fmt.Fprintf(stderr, "load pq signing key: %v\n", err)
+			return 1
+		}
+		if err := backup.SignManifestPQ(signer, &manifest); err != nil {
+			fmt.Fprintf(stderr, "sign manifest: %v\n", err)
+			return 1
+		}
+	}
 	data, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		fmt.Fprintf(stderr, "encode manifest: %v\n", err)
@@ -168,6 +187,7 @@ func verifyCommand(args []string, stdout, stderr io.Writer) int {
 	flags.SetOutput(stderr)
 	manifestPath := flags.String("manifest", "", "manifest file (required)")
 	dir := flags.String("dir", "", "backup root (required)")
+	pqVerifyKeys := flags.String("pq-verify-keys", "", "hybrid Ed25519+ML-DSA-65 verifier JSON")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -179,6 +199,17 @@ func verifyCommand(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "load manifest: %v\n", err)
 		return 1
+	}
+	if strings.TrimSpace(*pqVerifyKeys) != "" {
+		verifier, err := pqcrypto.LoadVerifierFile(*pqVerifyKeys)
+		if err != nil {
+			fmt.Fprintf(stderr, "load pq verifier keys: %v\n", err)
+			return 1
+		}
+		if err := backup.VerifyManifestSignaturePQ(verifier, *manifest); err != nil {
+			fmt.Fprintf(stderr, "verify manifest signature failed: %v\n", err)
+			return 1
+		}
 	}
 	reader := backup.FSReader{Root: *dir}
 	if err := backup.VerifyManifest(context.Background(), *manifest, reader); err != nil {
@@ -271,6 +302,7 @@ func restoreCommand(args []string, stdout, stderr io.Writer) int {
 	target := flags.String("target", "", "isolated restore directory (required)")
 	force := flags.Bool("force", false, "overwrite a non-empty target")
 	out := flags.String("out", "", "write the restore report JSON here")
+	pqVerifyKeys := flags.String("pq-verify-keys", "", "hybrid Ed25519+ML-DSA-65 verifier JSON")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -282,6 +314,17 @@ func restoreCommand(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "load manifest: %v\n", err)
 		return 1
+	}
+	if strings.TrimSpace(*pqVerifyKeys) != "" {
+		verifier, err := pqcrypto.LoadVerifierFile(*pqVerifyKeys)
+		if err != nil {
+			fmt.Fprintf(stderr, "load pq verifier keys: %v\n", err)
+			return 1
+		}
+		if err := backup.VerifyManifestSignaturePQ(verifier, *manifest); err != nil {
+			fmt.Fprintf(stderr, "verify manifest signature failed: %v\n", err)
+			return 1
+		}
 	}
 	result, err := backup.Restore(context.Background(), *manifest, *dir, *target, backup.RestoreOptions{Force: *force})
 	if err != nil {
@@ -448,6 +491,7 @@ func drillCommand(args []string, stdout, stderr io.Writer) int {
 	dir := flags.String("dir", "", "backup root (required)")
 	secret := flags.String("secret", "", "HMAC signing secret")
 	out := flags.String("out", "", "drill result JSON (default stdout)")
+	pqVerifyKeys := flags.String("pq-verify-keys", "", "hybrid Ed25519+ML-DSA-65 verifier JSON")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -459,6 +503,17 @@ func drillCommand(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "load manifest: %v\n", err)
 		return 1
+	}
+	if strings.TrimSpace(*pqVerifyKeys) != "" {
+		verifier, err := pqcrypto.LoadVerifierFile(*pqVerifyKeys)
+		if err != nil {
+			fmt.Fprintf(stderr, "load pq verifier keys: %v\n", err)
+			return 1
+		}
+		if err := backup.VerifyManifestSignaturePQ(verifier, *manifest); err != nil {
+			fmt.Fprintf(stderr, "verify manifest signature failed: %v\n", err)
+			return 1
+		}
 	}
 	result := backup.RunDrill(context.Background(), *manifest, backup.FSReader{Root: *dir}, time.Now().UTC())
 	if *secret != "" {
@@ -496,8 +551,9 @@ func workerCommand(args []string, stdout, stderr io.Writer) int {
 	dir := flags.String("dir", "", "backup root (required)")
 	out := flags.String("out", "", "manifest output directory (required)")
 	idPrefix := flags.String("id-prefix", "backup", "manifest id prefix")
-	encryption := flags.String("encryption", "age", "age|kms")
+	encryption := flags.String("encryption", "age", "pq-mlkem|age|kms")
 	keyID := flags.String("key-id", "", "encryption key id")
+	pqSigningKey := flags.String("pq-signing-key", "", "hybrid Ed25519+ML-DSA-65 signing key JSON")
 	daily := flags.Int("daily", 7, "daily retention")
 	weekly := flags.Int("weekly", 4, "weekly retention")
 	monthly := flags.Int("monthly", 6, "monthly retention")
@@ -536,12 +592,22 @@ func workerCommand(args []string, stdout, stderr io.Writer) int {
 		}
 		sqlites = append(sqlites, sqliteSource{name: strings.TrimSpace(name), path: strings.TrimSpace(path)})
 	}
+	var pqSigner *pqcrypto.Signer
+	if strings.TrimSpace(*pqSigningKey) != "" {
+		var err error
+		pqSigner, err = pqcrypto.LoadSignerFile(*pqSigningKey)
+		if err != nil {
+			fmt.Fprintf(stderr, "load pq signing key: %v\n", err)
+			return 1
+		}
+	}
 	scheduler := &backup.Scheduler{
 		Root: *dir, OutputDir: *out, IDPrefix: *idPrefix,
 		Units:      sources,
 		Encryption: backup.Encryption{Algorithm: *encryption, KeyID: *keyID},
 		Retention:  backup.Retention{Daily: *daily, Weekly: *weekly, Monthly: *monthly},
 		Keep:       *keep,
+		PQSigner:   pqSigner,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -621,6 +687,80 @@ func postBackupAlert(rawURL, token, id string, runErr error) {
 		return
 	}
 	_ = resp.Body.Close()
+}
+
+func pqSealCommand(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("pq-seal", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	pubPath := flags.String("pub", "", "X25519+ML-KEM-768 public key JSON (required)")
+	inPath := flags.String("in", "", "plaintext input file (required)")
+	outPath := flags.String("out", "", "sealed output file (required)")
+	aad := flags.String("aad", "", "optional additional authenticated data")
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if *pubPath == "" || *inPath == "" || *outPath == "" {
+		fmt.Fprintln(stderr, "--pub, --in, and --out are required")
+		return 2
+	}
+	pub, err := pqcrypto.LoadKEMPublicKeyFile(*pubPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "load KEM public key: %v\n", err)
+		return 1
+	}
+	plain, err := os.ReadFile(filepath.Clean(*inPath))
+	if err != nil {
+		fmt.Fprintf(stderr, "read input: %v\n", err)
+		return 1
+	}
+	sealed, err := backup.SealBlobPQ(pub, []byte(*aad), plain)
+	if err != nil {
+		fmt.Fprintf(stderr, "seal: %v\n", err)
+		return 1
+	}
+	if err := os.WriteFile(*outPath, sealed, 0o600); err != nil {
+		fmt.Fprintf(stderr, "write output: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "sealed %d bytes with X25519+ML-KEM-768 (%s) -> %s\n", len(plain), pub.KeyID, *outPath)
+	return 0
+}
+
+func pqOpenCommand(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("pq-open", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	keyPath := flags.String("key", "", "X25519+ML-KEM-768 private key JSON (required)")
+	inPath := flags.String("in", "", "sealed input file (required)")
+	outPath := flags.String("out", "", "decrypted output file (required)")
+	aad := flags.String("aad", "", "optional additional authenticated data")
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if *keyPath == "" || *inPath == "" || *outPath == "" {
+		fmt.Fprintln(stderr, "--key, --in, and --out are required")
+		return 2
+	}
+	key, err := pqcrypto.LoadKEMKeyFile(*keyPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "load KEM private key: %v\n", err)
+		return 1
+	}
+	sealed, err := os.ReadFile(filepath.Clean(*inPath))
+	if err != nil {
+		fmt.Fprintf(stderr, "read sealed input: %v\n", err)
+		return 1
+	}
+	plain, err := backup.OpenBlobPQ(key, []byte(*aad), sealed)
+	if err != nil {
+		fmt.Fprintf(stderr, "open: %v\n", err)
+		return 1
+	}
+	if err := os.WriteFile(*outPath, plain, 0o600); err != nil {
+		fmt.Fprintf(stderr, "write output: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "opened %d bytes -> %s\n", len(plain), *outPath)
+	return 0
 }
 
 type stringList []string

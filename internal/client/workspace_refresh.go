@@ -16,6 +16,7 @@ type WorkspaceRefreshResult struct {
 	Requested int
 	Refreshed int
 	Failed    int
+	Skipped   int
 	Results   []WorkspaceRepositoryRefresh
 }
 
@@ -76,13 +77,15 @@ func (sc *ShardedClient) RefreshWorkspaceRepositories(ctx context.Context, repos
 	for _, repo := range requested {
 		request, err := refreshRequestForRepository(repo)
 		if err != nil {
-			result.Failed++
+			// Non-Git/partition repositories (for example atlas KVS state) may
+			// have no branch or base commit. Skip them rather than failing the
+			// whole workspace refresh.
+			result.Skipped++
 			result.Results = append(result.Results, WorkspaceRepositoryRefresh{
 				StorageID:   repo.StorageID,
 				DisplayPath: repo.DisplayPath,
-				Error:       err.Error(),
+				Message:     "skipped: " + err.Error(),
 			})
-			failures = append(failures, fmt.Sprintf("%s: %v", repo.DisplayPath, err))
 			continue
 		}
 		refreshRefs = append(refreshRefs, request)

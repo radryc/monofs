@@ -205,10 +205,18 @@ func (b *kvsGuardianVersionBackend) clientFor(candidate kvsGuardianCandidate) (k
 // withClient runs fn against a healthy KVS node, rotating to a peer on
 // transport failures. Non-transport errors (CAS conflicts, not-found) are
 // returned unchanged so callers can handle them.
-func (b *kvsGuardianVersionBackend) withClient(ctx context.Context, fn func(kvsv1.KVStoreClient) error) error {
-	if b.authToken != "" {
-		ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+b.authToken)
+func attachKVSBearer(ctx context.Context, token string) context.Context {
+	if strings.TrimSpace(token) == "" {
+		return ctx
 	}
+	if md, ok := metadata.FromOutgoingContext(ctx); ok && len(md.Get("authorization")) > 0 {
+		return ctx
+	}
+	return metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token)
+}
+
+func (b *kvsGuardianVersionBackend) withClient(ctx context.Context, fn func(context.Context, kvsv1.KVStoreClient) error) error {
+	ctx = attachKVSBearer(ctx, b.authToken)
 	candidates := b.candidates()
 	if len(candidates) == 0 {
 		return fmt.Errorf("no healthy KVS node available")
@@ -220,7 +228,7 @@ func (b *kvsGuardianVersionBackend) withClient(ctx context.Context, fn func(kvsv
 			lastErr = err
 			continue
 		}
-		err = fn(client)
+		err = fn(ctx, client)
 		if err == nil {
 			b.router.clearGuardianNodeFailure(candidate.nodeID)
 			return nil
@@ -240,11 +248,67 @@ func guardianKVSRecordPath(logicalPath string) string {
 	return guardianKVSRecordPrefix + encoded
 }
 
+var errSharedStateConflict = errors.New("shared state version conflict")
+
+func isSharedStateConflict(err error) bool {
+	return errors.Is(err, errSharedStateConflict) ||
+		(status.Code(err) == codes.Aborted && strings.Contains(strings.ToLower(err.Error()), "version conflict"))
+}
+
+// readSharedStateFile reads a small replicated control-plane file straight
+// from the KVS so every router replica observes the same state.
+func (b *kvsGuardianVersionBackend) readSharedStateFile(ctx context.Context, logicalPath string) ([]byte, string, bool, error) {
+	var resp *kvsv1.ReadFileResponse
+	err := b.withClient(ctx, func(callCtx context.Context, client kvsv1.KVStoreClient) error {
+		var callErr error
+		resp, callErr = client.ReadFile(callCtx, &kvsv1.ReadFileRequest{LogicalPath: logicalPath})
+		return callErr
+	})
+	if err != nil {
+		if status.Code(err) == codes.NotFound {
+			return nil, "", false, nil
+		}
+		return nil, "", false, err
+	}
+	versionID := ""
+	if resp.GetVersion() != nil {
+		versionID = resp.GetVersion().GetVersionId()
+	}
+	return append([]byte(nil), resp.GetContent()...), versionID, true, nil
+}
+
+// writeSharedStateFile writes a small replicated control-plane file with CAS
+// semantics. An empty expectedVersion means the file must not exist yet.
+func (b *kvsGuardianVersionBackend) writeSharedStateFile(ctx context.Context, logicalPath string, content []byte, expectedVersion string) error {
+	if expectedVersion == "" {
+		expectedVersion = "absent"
+	}
+	err := b.withClient(ctx, func(callCtx context.Context, client kvsv1.KVStoreClient) error {
+		_, callErr := client.UpsertFiles(callCtx, &kvsv1.UpsertFilesRequest{
+			Writes: []*kvsv1.PathWrite{{
+				LogicalPath:       logicalPath,
+				Content:           append([]byte(nil), content...),
+				ExpectedVersionId: expectedVersion,
+			}},
+			Context: &kvsv1.MutationContext{
+				PrincipalId:   "monofs-router",
+				Reason:        "shared control-plane state",
+				CorrelationId: "shared-state",
+			},
+		})
+		return callErr
+	})
+	if isSharedStateConflict(err) {
+		return errSharedStateConflict
+	}
+	return err
+}
+
 func (b *kvsGuardianVersionBackend) readRecord(ctx context.Context, logicalPath string) (*kvsGuardianVersionRecord, string, bool, error) {
 	var resp *kvsv1.ReadFileResponse
-	err := b.withClient(ctx, func(client kvsv1.KVStoreClient) error {
+	err := b.withClient(ctx, func(callCtx context.Context, client kvsv1.KVStoreClient) error {
 		var callErr error
-		resp, callErr = client.ReadFile(ctx, &kvsv1.ReadFileRequest{LogicalPath: guardianKVSRecordPath(logicalPath)})
+		resp, callErr = client.ReadFile(callCtx, &kvsv1.ReadFileRequest{LogicalPath: guardianKVSRecordPath(logicalPath)})
 		return callErr
 	})
 	if err != nil {
@@ -379,8 +443,8 @@ func (b *kvsGuardianVersionBackend) CommitBatch(ctx context.Context, changes []g
 			entry.expected = expected
 		}
 
-		err := b.withClient(ctx, func(client kvsv1.KVStoreClient) error {
-			_, callErr := client.UpsertFiles(ctx, &kvsv1.UpsertFilesRequest{
+		err := b.withClient(ctx, func(callCtx context.Context, client kvsv1.KVStoreClient) error {
+			_, callErr := client.UpsertFiles(callCtx, &kvsv1.UpsertFilesRequest{
 				Writes: writes,
 				Context: &kvsv1.MutationContext{
 					PrincipalId:   "monofs-router",
@@ -458,9 +522,7 @@ func (b *kvsGuardianVersionBackend) ListPrefix(ctx context.Context, prefix strin
 	if limit <= 0 {
 		limit = 1000
 	}
-	if b.authToken != "" {
-		ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+b.authToken)
-	}
+	ctx = attachKVSBearer(ctx, b.authToken)
 	candidates := b.candidates()
 	if len(candidates) == 0 {
 		return nil, fmt.Errorf("no healthy KVS node available")
@@ -654,8 +716,8 @@ func (r *Router) watchKVSGuardianChanges() {
 }
 
 func (b *kvsGuardianVersionBackend) watchKVSRecords(ctx context.Context, r *Router) error {
-	return b.withClient(ctx, func(client kvsv1.KVStoreClient) error {
-		stream, err := client.Watch(ctx, &kvsv1.WatchRequest{
+	return b.withClient(ctx, func(callCtx context.Context, client kvsv1.KVStoreClient) error {
+		stream, err := client.Watch(callCtx, &kvsv1.WatchRequest{
 			Prefixes: []string{guardianKVSRecordPrefix},
 		})
 		if err != nil {

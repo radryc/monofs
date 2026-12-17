@@ -83,11 +83,18 @@ type SessionBranchMapping struct {
 // SessionConflict records an unresolved 3-way merge conflict produced by
 // pulling upstream changes into a session with local modifications.
 type SessionConflict struct {
-	Path       string    `json:"path"`
-	Reason     string    `json:"reason,omitempty"`
-	BaseCommit string    `json:"base_commit,omitempty"`
-	TheirsRef  string    `json:"theirs_ref,omitempty"`
-	CreatedAt  time.Time `json:"created_at"`
+	Path          string    `json:"path"`
+	Reason        string    `json:"reason,omitempty"`
+	BaseCommit    string    `json:"base_commit,omitempty"`
+	TheirsRef     string    `json:"theirs_ref,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
+	SidesCaptured bool      `json:"sides_captured,omitempty"`
+	OursExists    bool      `json:"ours_exists,omitempty"`
+	OursContent   []byte    `json:"ours_content,omitempty"`
+	TheirsExists  bool      `json:"theirs_exists,omitempty"`
+	TheirsContent []byte    `json:"theirs_content,omitempty"`
+	BaseExists    bool      `json:"base_exists,omitempty"`
+	BaseContent   []byte    `json:"base_content,omitempty"`
 }
 
 // PutSessionConflict records an unresolved merge conflict.
@@ -263,6 +270,24 @@ func (sm *SessionManager) GetCurrentLogicalBranch() (string, bool, error) {
 		return "", false, nil
 	}
 	return sm.db.GetCurrentLogicalBranch()
+}
+
+func (sm *SessionManager) SetPreviousLogicalBranch(branch string) error {
+	sm.mu.RLock()
+	defer sm.mu.RUnlock()
+	if sm.current == nil || sm.db == nil {
+		return fmt.Errorf("no active session")
+	}
+	return sm.db.SetPreviousLogicalBranch(branch)
+}
+
+func (sm *SessionManager) GetPreviousLogicalBranch() (string, bool, error) {
+	sm.mu.RLock()
+	defer sm.mu.RUnlock()
+	if sm.current == nil || sm.db == nil {
+		return "", false, nil
+	}
+	return sm.db.GetPreviousLogicalBranch()
 }
 
 func (sm *SessionManager) PutBranchMapping(mapping SessionBranchMapping) error {
