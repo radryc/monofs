@@ -359,7 +359,7 @@ useAutoRefresh(async () => {
         <div v-if="expandedRepos.has(repo.name)" class="pl-9 pr-2 pt-2">
           <div v-if="repoTags[repo.name]?.loading" class="text-xs text-sky-300">Loading tags...</div>
           <div v-else-if="repoTags[repo.name]?.tags?.length" class="space-y-1">
-            <div class="grid grid-cols-1 md:grid-cols-[minmax(0,220px)_minmax(0,1fr)] gap-x-4 gap-y-1 text-[11px] text-slate-400 pb-1 border-b border-slate-700/30 mb-1">
+            <div class="grid grid-cols-1 md:grid-cols-[minmax(0,220px)_minmax(0,1fr)] gap-x-4 gap-y-1 text-[12px] text-slate-400 pb-1 border-b border-slate-700/30 mb-1">
               <span>Tag</span>
               <span>Digest</span>
             </div>
@@ -373,10 +373,10 @@ useAutoRefresh(async () => {
             </div>
           </div>
           <div v-else class="text-xs text-slate-500">No tags published yet</div>
-          <div v-if="repoTags[repo.name]?.stale" class="mt-1 text-[11px] text-amber-300/90">
+          <div v-if="repoTags[repo.name]?.stale" class="mt-1 text-[12px] text-amber-300/90">
             Showing last known tags due to transient fetch error.
           </div>
-          <div v-if="repoTags[repo.name]?.error && !repoTags[repo.name]?.stale" class="mt-1 text-[11px] text-amber-300/90">
+          <div v-if="repoTags[repo.name]?.error && !repoTags[repo.name]?.stale" class="mt-1 text-[12px] text-amber-300/90">
             Failed to load tags: {{ repoTags[repo.name]?.error }}
           </div>
         </div>

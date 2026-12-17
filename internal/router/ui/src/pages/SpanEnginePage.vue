@@ -334,15 +334,15 @@ function nodeCompactedBuckets(node: LogEngineNode): number {
             </div>
             <div class="grid grid-cols-3 gap-3 text-center">
               <div class="rounded-lg border border-slate-700/40 bg-slate-800/30 px-3 py-2">
-                <div class="text-[10px] uppercase tracking-wide text-slate-500">Total</div>
+                <div class="text-[12px] uppercase tracking-wide text-slate-500">Total</div>
                 <div class="mt-1 text-sm font-semibold text-slate-200">{{ formatBytes(clickHouse?.disk_total_bytes ?? 0) }}</div>
               </div>
               <div class="rounded-lg border border-slate-700/40 bg-slate-800/30 px-3 py-2">
-                <div class="text-[10px] uppercase tracking-wide text-slate-500">Used</div>
+                <div class="text-[12px] uppercase tracking-wide text-slate-500">Used</div>
                 <div class="mt-1 text-sm font-semibold text-amber-300">{{ formatBytes(clickHouse?.disk_used_bytes ?? 0) }}</div>
               </div>
               <div class="rounded-lg border border-slate-700/40 bg-slate-800/30 px-3 py-2">
-                <div class="text-[10px] uppercase tracking-wide text-slate-500">Free</div>
+                <div class="text-[12px] uppercase tracking-wide text-slate-500">Free</div>
                 <div class="mt-1 text-sm font-semibold text-emerald-300">{{ formatBytes(clickHouse?.disk_free_bytes ?? 0) }}</div>
               </div>
             </div>
@@ -553,7 +553,7 @@ function nodeCompactedBuckets(node: LogEngineNode): number {
               <tr v-for="node in nodes" :key="node.node_id || node.address" class="transition-colors hover:bg-slate-800/30">
                 <td class="px-4 py-3">
                   <div class="font-mono text-xs text-slate-200">{{ node.node_id || node.address }}</div>
-                  <div class="mt-0.5 text-[10px] text-slate-500">{{ node.address }}</div>
+                  <div class="mt-0.5 text-[12px] text-slate-500">{{ node.address }}</div>
                 </td>
                 <td class="px-4 py-3 text-right text-slate-300">{{ formatNumber(node.log_chunks) }}</td>
                 <td class="px-4 py-3 text-right text-slate-300">{{ formatNumber(node.metric_chunks) }}</td>
@@ -628,7 +628,7 @@ function nodeCompactedBuckets(node: LogEngineNode): number {
                 <td class="px-6 py-3 font-mono text-xs text-slate-300">{{ node.node_id || node.address }}</td>
                 <td class="px-6 py-3">
                   <span
-                    class="inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide"
+                    class="inline-flex rounded-full border px-2 py-0.5 text-[12px] font-bold uppercase tracking-wide"
                     :class="node.duckdb_enabled
                       ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
                       : 'border-slate-600/30 bg-slate-700/20 text-slate-400'"

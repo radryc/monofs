@@ -13,7 +13,27 @@ const runtimeBase = typeof window !== 'undefined'
   : undefined
 const fallbackHost = typeof window !== 'undefined' ? (window.location.hostname || 'localhost') : 'localhost'
 const fallbackProto = typeof window !== 'undefined' && window.location.protocol === 'https:' ? 'https:' : 'http:'
-const base = (runtimeBase || (import.meta.env.VITE_AGENT_URL as string | undefined) || `${fallbackProto}//${fallbackHost}:9191`).replace(/\/$/, '')
+
+function defaultAgentBase(host: string, proto: string): string {
+  const isLoopback =
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '::1' ||
+    host === '[::1]'
+  const isIP = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.includes(':')
+  if (!isLoopback && !isIP) {
+    const dot = host.indexOf('.')
+    if (dot > 0) return `${proto}//agent.${host.slice(dot + 1)}`
+  }
+  const urlHost = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host
+  return `${proto}//${urlHost}:9191`
+}
+
+const base = (
+  runtimeBase ||
+  (import.meta.env.VITE_AGENT_URL as string | undefined) ||
+  defaultAgentBase(fallbackHost, fallbackProto)
+).replace(/\/$/, '')
 const url = computed(() => {
   const context = `MonoFS · ${route.fullPath}`
   return `${base}/embed/ask?context=${encodeURIComponent(context)}`

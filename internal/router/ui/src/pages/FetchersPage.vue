@@ -431,7 +431,7 @@ const storageObjectsHealthy = computed(() => storageObjects.value?.healthy ?? fa
             </tr>
           </tbody>
         </table>
-        <div v-if="autoRefreshWorker.trace_truncated" class="px-6 py-2 text-[11px] text-slate-500 border-t border-slate-700/40">
+        <div v-if="autoRefreshWorker.trace_truncated" class="px-6 py-2 text-[12px] text-slate-500 border-t border-slate-700/40">
           Showing the first {{ autoRefreshWorker.trace_limit ?? 200 }} tracked repositories. Per-repository status is also
           available on the Repositories page.
         </div>
@@ -636,7 +636,7 @@ const storageObjectsHealthy = computed(() => storageObjects.value?.healthy ?? fa
                 </div>
               </td>
               <td class="px-3 py-2">
-                <span class="text-[11px] px-2 py-0.5 rounded-full border" :class="layoutClass(entry.blob?.layout)">
+                <span class="text-[12px] px-2 py-0.5 rounded-full border" :class="layoutClass(entry.blob?.layout)">
                   {{ entry.blob?.layout || 'unknown' }}
                 </span>
               </td>

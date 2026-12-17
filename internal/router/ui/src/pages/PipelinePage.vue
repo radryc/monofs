@@ -100,7 +100,7 @@ const stateColor = (state: string) => {
           <div class="flex items-center gap-2 min-w-0">
             <Cpu class="w-4 h-4 text-emerald-400 shrink-0" />
             <span class="text-sm font-mono text-slate-200 truncate">{{ worker.id }}</span>
-            <span class="text-[11px] px-1.5 py-0.5 rounded bg-slate-700/50 text-slate-300">{{ worker.type }}</span>
+            <span class="text-[12px] px-1.5 py-0.5 rounded bg-slate-700/50 text-slate-300">{{ worker.type }}</span>
           </div>
           <div class="text-xs text-slate-500 shrink-0">seen {{ lastSeen(worker.last_seen) }}</div>
         </div>
@@ -132,7 +132,7 @@ const stateColor = (state: string) => {
             </div>
             <div class="mt-1 flex items-center gap-2 text-xs text-slate-500">
               <span v-if="pipeline.source_dir" class="text-slate-400">{{ pipeline.source_dir }}</span>
-              <span class="px-1.5 py-0.5 rounded text-[11px] font-medium"
+              <span class="px-1.5 py-0.5 rounded text-[12px] font-medium"
                 :class="{
                   'bg-emerald-500/10 text-emerald-300': pipeline.last_run_state === 'succeeded',
                   'bg-red-500/10 text-red-300': pipeline.last_run_state === 'failed',

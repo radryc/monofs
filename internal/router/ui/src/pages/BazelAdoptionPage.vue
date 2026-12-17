@@ -95,7 +95,7 @@ const partialCount = computed(() =>
             class="h-full bg-amber-500 transition-all duration-500"
             :style="{ width: `${(generatingCount / data.total_repos) * 100}%` }" />
         </div>
-        <div class="flex items-center gap-3 mt-2 text-[11px] text-slate-500 flex-wrap">
+        <div class="flex items-center gap-3 mt-2 text-[12px] text-slate-500 flex-wrap">
           <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-violet-500 inline-block" /> Hermetic {{ data.hermetic_count }}</span>
           <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-emerald-500 inline-block" /> Active {{ data.active_count }}</span>
           <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-sky-500 inline-block" /> Partial {{ partialCount }}</span>
@@ -161,10 +161,10 @@ const partialCount = computed(() =>
               class="px-5 py-3.5">
               <div class="flex items-center gap-2 mb-2">
                 <span class="text-xs font-mono text-slate-300 truncate">{{ repo.display_path }}</span>
-                <span class="text-[11px] font-medium px-1.5 py-0.5 rounded border"
+                <span class="text-[12px] font-medium px-1.5 py-0.5 rounded border"
                   :class="stateBadgeClass(repo.state)">{{ repo.state }}</span>
               </div>
-              <div class="text-[11px] text-slate-500 space-y-0.5">
+              <div class="text-[12px] text-slate-500 space-y-0.5">
                 <p v-if="repo.state === 'native'">
                   Run <code class="text-violet-400">monofs-bazelctl generate --repo={{ repo.display_path }}</code>
                 </p>

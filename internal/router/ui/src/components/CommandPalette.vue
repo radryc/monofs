@@ -189,6 +189,6 @@ defineExpose({ show })
 }
 .command-item:hover,
 .command-item.is-active { border-color: var(--ui-overlay-border); background: var(--ui-overlay-soft); color: var(--ui-text); }
-.command-item kbd { padding: 1px 5px; border: 1px solid var(--ui-border); border-radius: 4px; color: var(--ui-faint); font-family: var(--mono); font-size: 10px; }
+.command-item kbd { padding: 1px 5px; border: 1px solid var(--ui-border); border-radius: 4px; color: var(--ui-faint); font-family: var(--mono); font-size: 12px; }
 .command-empty { padding: 20px; color: var(--ui-faint); font-size: 13px; text-align: center; }
 </style>

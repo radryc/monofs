@@ -139,7 +139,7 @@ function repoLabel(r: SearchResult & { display_path?: string; storage_id?: strin
         <button
           @click="executeSearch"
           :disabled="searching"
-          class="px-6 py-3 rounded-xl text-sm font-semibold bg-violet-600/20 text-violet-300 border border-violet-500/30 hover:bg-violet-600/30 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+          class="px-6 py-3 rounded-xl text-sm font-semibold bg-accent-blue/15 text-accent-blue border border-accent-blue/35 hover:bg-accent-blue/25 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {{ searching ? 'Searching...' : 'Search' }}
         </button>
@@ -149,6 +149,7 @@ function repoLabel(r: SearchResult & { display_path?: string; storage_id?: strin
       <div class="flex flex-wrap gap-3 items-center">
         <select
           v-model="filterStorageId"
+          aria-label="Repository scope"
           class="bg-slate-800/60 border border-slate-700/40 rounded-lg px-3 py-2 text-sm text-slate-300 focus:outline-none focus:border-violet-500/60"
         >
           <option value="">All repositories</option>
