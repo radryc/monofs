@@ -38,23 +38,43 @@ onMounted(async () => {
   } catch {}
 })
 
-const navItems = [
-  { to: '/',             icon: LayoutDashboard, label: 'Dashboard' },
-  { to: '/cicd',         icon: SlidersHorizontal, label: 'CI/CD' },
-  { to: '/pipelines',    icon: Play,            label: 'Pipelines' },
-  { to: '/bazel',        icon: Cpu,             label: 'Bazel' },
-  { to: '/cluster',      icon: Server,          label: 'MetaStores' },
-  { to: '/clients',      icon: Users,           label: 'Clients' },
-  { to: '/performance',  icon: Zap,             label: 'Performance' },
-  { to: '/replication',  icon: GitBranch,       label: 'Replication' },
-  { to: '/repositories', icon: BookOpen,        label: 'Repositories' },
-  { to: '/ingest',       icon: Upload,          label: 'Ingest' },
-  { to: '/search',       icon: Search,          label: 'Search' },
-  { to: '/indexer',      icon: Layers,          label: 'Indexer' },
-  { to: '/fetchers',     icon: Download,        label: 'Fetchers' },
-  { to: '/span-engine', icon: Activity,        label: 'Span engine' },
-  { to: '/dependencies', icon: Package,         label: 'Dependencies' },
-  { to: '/registry',     icon: Container,       label: 'Registry' },
+const navGroups = [
+  {
+    label: 'Operate',
+    items: [
+      { to: '/',             icon: LayoutDashboard, label: 'Dashboard' },
+      { to: '/pipelines',    icon: Play,            label: 'Pipelines' },
+      { to: '/cicd',         icon: SlidersHorizontal, label: 'CI/CD' },
+      { to: '/bazel',        icon: Cpu,             label: 'Bazel' },
+    ],
+  },
+  {
+    label: 'Storage',
+    items: [
+      { to: '/cluster',      icon: Server,          label: 'MetaStores' },
+      { to: '/repositories', icon: BookOpen,        label: 'Repositories' },
+      { to: '/replication',  icon: GitBranch,       label: 'Replication' },
+      { to: '/ingest',       icon: Upload,          label: 'Ingest' },
+      { to: '/indexer',      icon: Layers,          label: 'Indexer' },
+      { to: '/fetchers',     icon: Download,        label: 'Fetchers' },
+      { to: '/registry',     icon: Container,       label: 'Registry' },
+    ],
+  },
+  {
+    label: 'Insights',
+    items: [
+      { to: '/performance',  icon: Zap,             label: 'Performance' },
+      { to: '/span-engine',  icon: Activity,        label: 'Span engine' },
+      { to: '/dependencies', icon: Package,         label: 'Dependencies' },
+    ],
+  },
+  {
+    label: 'Tools',
+    items: [
+      { to: '/clients',      icon: Users,           label: 'Clients' },
+      { to: '/search',       icon: Search,          label: 'Search' },
+    ],
+  },
 ]
 </script>
 
@@ -73,25 +93,28 @@ const navItems = [
           <img :src="logoSrc" alt="MonoFS" class="h-10 w-auto">
           <div>
             <span class="text-sm font-bold text-slate-200 tracking-widest">MONOFS</span>
-            <div class="text-xs text-slate-500 mt-0.5">v{{ store.version || '...' }}</div>
+            <div class="text-xs text-slate-500 mt-0.5" :title="store.version ? `Version ${store.version}` : 'Version unavailable'">{{ store.version ? `v${store.version}` : 'version unavailable' }}</div>
           </div>
         </div>
       </div>
 
       <!-- Nav -->
-      <nav class="flex-1 px-3 py-4 space-y-0.5">
-        <RouterLink
-          v-for="item in navItems"
-          :key="item.to"
-          :to="item.to"
-          class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-150"
-          :class="route.path === item.to
-            ? 'bg-accent-blue/15 text-accent-blue border border-accent-blue/30'
-            : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'"
-        >
-          <component :is="item.icon" class="w-4 h-4 shrink-0" />
-          {{ item.label }}
-        </RouterLink>
+      <nav class="flex-1 px-3 py-3 space-y-0.5" aria-label="MonoFS sections">
+        <div v-for="group in navGroups" :key="group.label" class="pb-2">
+          <div class="px-3 pt-2 pb-1 text-[12px] font-semibold uppercase tracking-[0.08em] text-slate-500">{{ group.label }}</div>
+          <RouterLink
+            v-for="item in group.items"
+            :key="item.to"
+            :to="item.to"
+            class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-150"
+            :class="route.path === item.to
+              ? 'bg-accent-blue/15 text-accent-blue border border-accent-blue/30'
+              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'"
+          >
+            <component :is="item.icon" class="w-4 h-4 shrink-0" />
+            {{ item.label }}
+          </RouterLink>
+        </div>
       </nav>
 
       <!-- Footer -->
@@ -113,12 +136,22 @@ const navItems = [
           <span class="app-topbar__sep">/</span>
           <strong class="app-topbar__title">{{ pageTitle }}</strong>
         </div>
-        <div class="flex items-center gap-3 min-w-0">
-          <AskDrawer />
-          <CommandPalette />
-          <span v-if="currentUser" class="hidden md:inline text-xs text-slate-400 truncate" title="Signed in">{{ currentUser }}</span>
+        <div class="flex items-center gap-2 min-w-0">
+          <div class="flex items-center gap-1.5">
+            <AskDrawer />
+            <CommandPalette />
+          </div>
           <ThemePicker />
-          <a href="/auth/logout" class="text-xs font-medium text-slate-400 hover:text-slate-200 no-underline whitespace-nowrap" title="Sign out">Sign out</a>
+          <details class="account-menu relative">
+            <summary class="account-menu__trigger" aria-label="Account menu">
+              <span class="account-menu__avatar" aria-hidden="true">{{ (currentUser || 'A').slice(0, 1).toUpperCase() }}</span>
+              <span class="hidden md:inline">{{ currentUser || 'Account' }}</span>
+            </summary>
+            <div class="account-menu__panel">
+              <div v-if="currentUser" class="account-menu__user">{{ currentUser }}</div>
+              <a href="/auth/logout" class="account-menu__item">Sign out</a>
+            </div>
+          </details>
         </div>
       </header>
       <div class="p-6 lg:p-8 max-w-[1600px]">

@@ -4,7 +4,6 @@ import { useAppStore } from '../stores/app'
 import { useAutoRefresh, formatBytes, formatNumber } from '../composables/useAutoRefresh'
 import PageHeader from '../components/PageHeader.vue'
 import DataCard from '../components/DataCard.vue'
-import StatCard from '../components/StatCard.vue'
 import NodeBadge from '../components/NodeBadge.vue'
 import ProgressBar from '../components/ProgressBar.vue'
 import {
@@ -302,7 +301,7 @@ function shortHash(value: string | undefined): string {
     <!-- Hero health signals -->
     <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-4">
       <article v-for="stat in heroStats" :key="stat.label" class="s-card p-5">
-        <div class="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.12em] text-slate-400">
+        <div class="flex items-center gap-2 text-[12px] font-bold uppercase tracking-[0.12em] text-slate-400">
           <component :is="stat.icon" class="w-4 h-4 text-accent-blue" aria-hidden="true" />
           {{ stat.label }}
         </div>
@@ -317,8 +316,19 @@ function shortHash(value: string | undefined): string {
     </div>
 
     <!-- Secondary metrics -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-2 mb-6">
-      <StatCard v-for="stat in secondaryStats" :key="stat.label" :icon="stat.icon" :label="stat.label" :value="stat.value" />
+    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
+      <article
+        v-for="(stat, idx) in secondaryStats"
+        :key="stat.label"
+        class="s-card p-5 min-h-[124px]"
+        :class="idx === secondaryStats.length - 2 && secondaryStats.length % 4 === 2 ? 'xl:col-span-2' : idx === secondaryStats.length - 1 && secondaryStats.length % 4 === 2 ? 'xl:col-span-2' : ''"
+      >
+        <div class="flex items-center gap-2 text-[12px] font-bold uppercase tracking-[0.12em] text-slate-400">
+          <component :is="stat.icon" class="w-4 h-4 text-accent-blue" aria-hidden="true" />
+          {{ stat.label }}
+        </div>
+        <div class="mt-3 font-display text-2xl font-bold text-slate-100">{{ stat.value }}</div>
+      </article>
     </div>
 
     <!-- Routers overview -->
@@ -332,7 +342,7 @@ function shortHash(value: string | undefined): string {
         </div>
       </template>
 
-      <div v-if="routers" class="divide-y divide-slate-700/30">
+      <div v-if="routers && routers.routers?.length" class="divide-y divide-slate-700/30">
         <div v-for="r in routers.routers" :key="r.url || r.name"
           class="px-6 py-4 flex items-center justify-between gap-4 flex-wrap">
           <div class="flex items-center gap-3">
@@ -355,6 +365,7 @@ function shortHash(value: string | undefined): string {
           </div>
         </div>
       </div>
+      <div v-else-if="routers" class="px-6 py-6 text-sm text-slate-400">No routers are reporting yet. Check router connectivity and refresh.</div>
     </DataCard>
 
     <!-- MetaStore Nodes — deduplicated across all routers -->
@@ -467,21 +478,21 @@ function shortHash(value: string | undefined): string {
                   <div class="text-xs font-medium text-slate-200 truncate">
                     {{ repo.display_path || repo.storage_id || 'repository' }}
                   </div>
-                  <span class="text-[11px] px-2 py-0.5 rounded-full font-medium" :class="workspaceSyncRepoStatus(repo.status).class">
+                  <span class="text-[12px] px-2 py-0.5 rounded-full font-medium" :class="workspaceSyncRepoStatus(repo.status).class">
                     {{ workspaceSyncRepoStatus(repo.status).label }}
                   </span>
                 </div>
-                <div class="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-400">
+                <div class="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-slate-400">
                   <span v-if="repo.target_branch">branch {{ repo.target_branch }}</span>
                   <span v-if="repo.pushed_commit">pushed {{ shortHash(repo.pushed_commit) }}</span>
                   <span v-else-if="repo.remote_commit">remote {{ shortHash(repo.remote_commit) }}</span>
                   <span v-if="repo.conflict_reason" class="text-rose-300">{{ repo.conflict_reason }}</span>
                 </div>
-                <div v-if="repo.message" class="mt-1 text-[11px] text-slate-500 break-words">
+                <div v-if="repo.message" class="mt-1 text-[12px] text-slate-500 break-words">
                   {{ repo.message }}
                 </div>
               </div>
-              <div v-if="job.repositories.length > 4" class="text-[11px] text-slate-500">
+              <div v-if="job.repositories.length > 4" class="text-[12px] text-slate-500">
                 {{ job.repositories.length - 4 }} more repos in this job
               </div>
             </div>

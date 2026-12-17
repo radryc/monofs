@@ -55,29 +55,29 @@ const { loading } = useAutoRefresh(load, 15_000)
           <div class="flex items-center justify-between gap-3">
             <div class="text-sm font-semibold text-slate-200">{{ feature.name }}</div>
             <span
-              class="text-[11px] px-2 py-0.5 rounded-full border"
+              class="text-[12px] px-2 py-0.5 rounded-full border"
               :class="feature.enabled ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20' : 'bg-slate-700/50 text-slate-300 border-slate-600/40'"
             >
               {{ feature.enabled ? 'enabled' : 'disabled' }}
             </span>
           </div>
           <div class="mt-1 text-xs text-slate-400">{{ feature.description }}</div>
-          <div v-if="feature.help_hint" class="mt-2 text-[11px] text-slate-400">{{ feature.help_hint }}</div>
+          <div v-if="feature.help_hint" class="mt-2 text-[12px] text-slate-400">{{ feature.help_hint }}</div>
           <div class="mt-3 space-y-2">
             <div>
-              <div class="text-[11px] font-semibold uppercase tracking-wide text-emerald-300/90">Enable</div>
-              <code class="mt-1 block text-[11px] leading-relaxed text-emerald-200 bg-slate-950/70 border border-emerald-500/20 rounded px-2 py-1 whitespace-pre-wrap break-all">
+              <div class="text-[12px] font-semibold uppercase tracking-wide text-emerald-300/90">Enable</div>
+              <code class="mt-1 block text-[12px] leading-relaxed text-emerald-200 bg-slate-950/70 border border-emerald-500/20 rounded px-2 py-1 whitespace-pre-wrap break-all">
                 {{ feature.enable_hint || 'No enable hint provided' }}
               </code>
             </div>
             <div>
-              <div class="text-[11px] font-semibold uppercase tracking-wide text-slate-300">Disable</div>
-              <code class="mt-1 block text-[11px] leading-relaxed text-slate-200 bg-slate-950/70 border border-slate-600/30 rounded px-2 py-1 whitespace-pre-wrap break-all">
+              <div class="text-[12px] font-semibold uppercase tracking-wide text-slate-300">Disable</div>
+              <code class="mt-1 block text-[12px] leading-relaxed text-slate-200 bg-slate-950/70 border border-slate-600/30 rounded px-2 py-1 whitespace-pre-wrap break-all">
                 {{ feature.disable_hint || 'No disable hint provided' }}
               </code>
             </div>
           </div>
-          <div class="mt-2 text-[11px] text-slate-500">mode: runtime-config</div>
+          <div class="mt-2 text-[12px] text-slate-500">mode: runtime-config</div>
         </div>
       </div>
       <div v-else class="px-6 py-8 text-center text-sm text-slate-500">CI/CD feature controls unavailable</div>
@@ -124,7 +124,7 @@ const { loading } = useAutoRefresh(load, 15_000)
               <div v-for="feature in coreFeatures" :key="`core-${feature.id}`" class="rounded-lg border border-slate-700/20 bg-slate-950/30 px-3 py-2">
                 <div class="flex items-center justify-between gap-3">
                   <div class="text-sm font-semibold text-slate-200">{{ feature.name }}</div>
-                  <span class="text-[11px] px-2 py-0.5 rounded-full border bg-emerald-500/10 text-emerald-300 border-emerald-500/20">always enabled</span>
+                  <span class="text-[12px] px-2 py-0.5 rounded-full border bg-emerald-500/10 text-emerald-300 border-emerald-500/20">always enabled</span>
                 </div>
                 <p class="mt-1 text-xs text-slate-300">{{ feature.help_hint || feature.description }}</p>
               </div>
